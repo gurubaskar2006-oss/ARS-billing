@@ -107,7 +107,12 @@ Once internet is back:
 
 ---
 
-## 9. Taking Backups & Restoring
-1. Go to **Settings → Complete Backup & Safe Recovery**.
-2. Click **Download Full Backup (JSON)** once a week (or daily). It automatically saves to your local `Database Backups` folder if configured, plus downloads a copy.
-3. To verify or restore missing records: click **Select Backup to Validate / Restore**, check the **Dry-Run Preview** and green **Checksum Valid** badge, tick the confirmation checkbox, and click **Restore Missing Records**. Existing financial records are never silently deleted or overwritten.
+## 10. Current Limitations & Important Notes
+- **Tamil Mode Coverage:** Navigation, Billing Home, Onion Billing, Function Orders, Payment Details, Old Bills headers, and Language Settings switch between English and Tamil + familiar English. Secondary management screens (Customers, Payments, Inventory, Reports, Product editing modals) still show English labels.
+- **Supported Browsers for Local Bill Folder:** Direct automatic saving to a local folder (or Google Drive for desktop folder) uses the File System Access API, supported in **Google Chrome** and **Microsoft Edge** on desktop (HTTPS or `localhost`). On Firefox, Safari, or mobile browsers, use the **Save Image (PNG)** download button.
+- **Google Drive Sync:** Selecting a Google Drive for desktop folder saves the PNG locally into that folder. Google Drive handles uploading independently; the app does **not** verify or claim cloud sync completion.
+- **Desktop WhatsApp Sharing:** On desktop, WhatsApp Web links cannot automatically attach local PNG files. Always attach the downloaded PNG manually inside the chat.
+- **Offline Drafts vs. Completed Bills:** Offline drafts saved in browser storage do **not** have an official bill number and do **not** update customer balances or stock until you reconnect and click **Post Draft Now** in **Old Bills**. Live authentication and posting require internet connectivity.
+- **Backup & Restore Scope:** Backups export all 12 business tables with a SHA-256 checksum (no 1,000-row truncation) and restore missing records safely without deleting existing entries. They do **not** overwrite existing conflicting records or replace a full PostgreSQL disaster-recovery dump (`pg_dump` / Supabase Backups).
+- **Tamil Font Offline Availability:** `Noto Sans Tamil` is loaded via Google Fonts with OS fallbacks (`Nirmala UI` on Windows, `Latha`). On Windows 10/11 computers, Tamil renders crisply offline via `Nirmala UI`.
+
