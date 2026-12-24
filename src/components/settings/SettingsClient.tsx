@@ -6,6 +6,8 @@ import { toast } from 'sonner';
 import { Save, Download, MessageCircle, ShieldCheck, Languages } from 'lucide-react';
 import { GlassButton, GlassCard, GlassInput, GlassSelect, GlassTextarea } from '@/components/glass';
 import { useLanguage } from '@/components/providers/LanguageProvider';
+import { BillStorageCard } from './BillStorageCard';
+import { BackupRestoreCard } from './BackupRestoreCard';
 import type { BillLayout, Business, BusinessSettings } from '@/types/database';
 
 export function SettingsClient({
@@ -275,6 +277,10 @@ export function SettingsClient({
             </div>
           )}
         </GlassCard>
+
+        <BillStorageCard />
+
+        <BackupRestoreCard />
 
         <GlassCard className="p-5 flex items-start gap-3">
           <MessageCircle className="h-5 w-5 text-[var(--accent-primary)] shrink-0 mt-0.5" />

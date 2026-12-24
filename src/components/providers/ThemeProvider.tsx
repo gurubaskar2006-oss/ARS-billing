@@ -38,6 +38,18 @@ function getThemeSnapshot(): ThemePreference {
   return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
 }
 
+function subscribeSystemDark(callback: () => void) {
+  if (typeof window === 'undefined') return () => {};
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  mq.addEventListener('change', callback);
+  return () => mq.removeEventListener('change', callback);
+}
+
+function getSystemDarkSnapshot(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const theme = React.useSyncExternalStore(
     subscribeTheme,
@@ -45,16 +57,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     (): ThemePreference => 'system'
   );
 
-  const [systemDark, setSystemDark] = React.useState(false);
-
-  React.useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    setSystemDark(mq.matches);
-    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
+  const systemDark = React.useSyncExternalStore(
+    subscribeSystemDark,
+    getSystemDarkSnapshot,
+    () => false
+  );
 
   const resolvedTheme: 'light' | 'dark' =
     theme === 'dark' || (theme === 'system' && systemDark) ? 'dark' : 'light';

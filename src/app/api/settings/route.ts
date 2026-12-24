@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getApiBusinessContext } from '@/lib/auth/context';
 import { createClient } from '@/lib/supabase/server';
 import { normalizeIndianPhone } from '@/lib/financial/phone';
+import { updateSettingsSchema } from '@/lib/validators/schemas';
 
 export async function PATCH(request: Request) {
   const ctx = await getApiBusinessContext();
@@ -11,26 +12,15 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    const body = (await request.json()) as {
-      businessName: string;
-      ownerName: string;
-      contactNumber: string;
-      whatsappNumber: string;
-      email?: string;
-      address: string;
-      invoicePrefix: string;
-      onionInvoicePrefix?: string;
-      functionInvoicePrefix?: string;
-      defaultBillLayout?: 'compact' | 'full_catalogue';
-      receiptPrefix: string;
-      invoiceFooter?: string;
-      showPoweredBy: boolean;
-      stockTrackingEnabled: boolean;
-      defaultLowStockThreshold: number;
-      gstin?: string;
-      taxEnabled: boolean;
-      defaultTaxRateBps: number;
-    };
+    const raw = await request.json();
+    const parsed = updateSettingsSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid settings payload' },
+        { status: 400 }
+      );
+    }
+    const body = parsed.data;
 
     const contactNumber = normalizeIndianPhone(body.contactNumber);
     const whatsappNumber = normalizeIndianPhone(body.whatsappNumber);

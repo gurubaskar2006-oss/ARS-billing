@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getApiBusinessContext } from '@/lib/auth/context';
 import { createClient } from '@/lib/supabase/server';
+import { adjustInventorySchema } from '@/lib/validators/schemas';
 
 export async function GET() {
   const ctx = await getApiBusinessContext();
@@ -29,16 +30,15 @@ export async function POST(request: Request) {
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   if (ctx.role === 'viewer') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-  const body = (await request.json()) as {
-    productId: string;
-    movementType: 'stock_received' | 'damaged_stock' | 'spoiled_stock' | 'manual_adjustment' | 'opening_stock';
-    quantity: number;
-    reason?: string;
-  };
-
-  if (!body.productId || !Number.isInteger(body.quantity) || body.quantity === 0) {
-    return NextResponse.json({ error: 'Enter a valid non-zero integer quantity' }, { status: 400 });
+  const raw = await request.json();
+  const parsed = adjustInventorySchema.safeParse(raw);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? 'Enter a valid non-zero integer quantity' },
+      { status: 400 }
+    );
   }
+  const body = parsed.data;
 
   const delta =
     body.movementType === 'damaged_stock' || body.movementType === 'spoiled_stock'

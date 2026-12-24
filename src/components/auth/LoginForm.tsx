@@ -12,7 +12,7 @@ import { SHOP_BRANDING } from '@/config/branding';
 
 export function LoginForm({
   statusParam,
-  redirectTo = '/home',
+  redirectTo = '/billing/onion',
 }: {
   statusParam?: string;
   redirectTo?: string;

@@ -3,6 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 import {
   FileText,
   Search,
@@ -10,6 +11,7 @@ import {
   PartyPopper,
   WifiOff,
   Trash2,
+  UploadCloud,
   Image as ImageIcon,
 } from 'lucide-react';
 import {
@@ -24,6 +26,7 @@ import {
 } from '@/components/glass';
 import { formatBusinessDateTime } from '@/lib/financial/date';
 import { useLanguage } from '@/components/providers/LanguageProvider';
+import { useOnlineStatus } from '@/components/layout/ConnectionBadge';
 import {
   deleteOfflineInvoiceDraft,
   listOfflineInvoiceDrafts,
@@ -46,11 +49,13 @@ export function InvoicesClient({
 }) {
   const router = useRouter();
   const { t } = useLanguage();
+  const isOnline = useOnlineStatus();
   const [billTypeTab, setBillTypeTab] = React.useState<'all' | BillType>('all');
   const [search, setSearch] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState('all');
   const [dateFilter, setDateFilter] = React.useState('');
   const [offlineDrafts, setOfflineDrafts] = React.useState<OfflineInvoiceDraft[]>([]);
+  const [postingDraftId, setPostingDraftId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     listOfflineInvoiceDrafts(businessId).then(setOfflineDrafts).catch(() => {});
@@ -85,6 +90,67 @@ export function InvoicesClient({
   const handleRemoveDraft = async (id: string) => {
     await deleteOfflineInvoiceDraft(id);
     setOfflineDrafts((prev) => prev.filter((d) => d.id !== id));
+  };
+
+  const handlePostDraftNow = async (draft: OfflineInvoiceDraft) => {
+    if (!isOnline) {
+      toast.error('You are offline. Reconnect to the internet to post this draft.');
+      return;
+    }
+    if (!draft.customerId) {
+      toast.error('Open this draft and select a customer before posting.');
+      return;
+    }
+    const missingProd = draft.items.some((it) => !it.productId);
+    if (missingProd) {
+      toast.error('Some items need syncing with your product catalogue first. Open the draft to review.');
+      return;
+    }
+
+    setPostingDraftId(draft.id);
+    try {
+      const res = await fetch('/api/invoices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId: draft.customerId,
+          idempotencyKey: draft.idempotencyKey,
+          billType: draft.billType ?? 'onion',
+          eventType: draft.eventType ?? null,
+          functionName: draft.functionName ?? '',
+          functionDate: draft.functionDate ?? '',
+          deliveryDate: draft.deliveryDate ?? '',
+          deliveryLocation: draft.deliveryLocation ?? '',
+          items: draft.items.map((it) => ({
+            productId: it.productId,
+            quantity: Math.max(1, Math.round((it.quantityMilli ?? it.quantity * 1000) / 1000)),
+            quantityMilli: it.quantityMilli ?? Math.round(it.quantity * 1000),
+            unit: it.unit,
+            unitPricePaise: it.unitPricePaise,
+            savePreferredPrice: Boolean(it.savePreferredPrice),
+          })),
+          amountReceivedPaise: draft.amountReceivedPaise,
+          paymentMethod: draft.amountReceivedPaise > 0 ? draft.paymentMethod ?? 'cash' : null,
+          discountPaise: draft.discountPaise ?? 0,
+          notes: draft.notes ?? '',
+        }),
+      });
+      const data = (await res.json()) as { invoice_id?: string; invoice_number?: string; error?: string };
+      if (!res.ok || !data.invoice_id) {
+        toast.error(data.error ?? 'Could not post draft. Please open and review it.');
+        return;
+      }
+
+      // Only delete draft AFTER confirmed server posting
+      await deleteOfflineInvoiceDraft(draft.id);
+      setOfflineDrafts((prev) => prev.filter((d) => d.id !== draft.id));
+      toast.success(`Draft posted as Bill ${data.invoice_number}!`);
+      router.refresh();
+    } catch {
+      toast.error('Network error while posting draft. Your draft remains safely saved locally.');
+    } finally {
+      setPostingDraftId(null);
+    }
   };
 
   return (
@@ -183,6 +249,15 @@ export function InvoicesClient({
                   <span>· {d.items.length} item(s)</span>
                 </div>
                 <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={!isOnline || postingDraftId === d.id}
+                    onClick={() => void handlePostDraftNow(d)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-2.5 py-1 font-semibold text-[var(--accent-primary-fg)] disabled:opacity-50 cursor-pointer"
+                  >
+                    <UploadCloud className="h-3.5 w-3.5" />
+                    {postingDraftId === d.id ? 'Posting...' : 'Post Draft Now'}
+                  </button>
                   <Link
                     href={d.billType === 'function' ? '/billing/function' : '/billing/onion'}
                     className="font-semibold text-[var(--accent-primary)] hover:underline"

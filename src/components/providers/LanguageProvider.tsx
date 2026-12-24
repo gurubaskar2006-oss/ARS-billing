@@ -193,17 +193,19 @@ function getLanguageSnapshot(): AppLanguage {
   return window.localStorage.getItem(STORAGE_KEY) === 'ta' ? 'ta' : 'en';
 }
 
+const emptyHydrationSubscribe = () => () => {};
+
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const storedLanguage = React.useSyncExternalStore(
     subscribeToLanguage,
     getLanguageSnapshot,
     (): AppLanguage => 'en'
   );
-  const [hydrated, setHydrated] = React.useState(false);
-
-  React.useEffect(() => {
-    setHydrated(true);
-  }, []);
+  const hydrated = React.useSyncExternalStore(
+    emptyHydrationSubscribe,
+    () => true,
+    () => false
+  );
 
   const language: AppLanguage = hydrated ? storedLanguage : 'en';
 

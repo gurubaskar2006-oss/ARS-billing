@@ -52,9 +52,9 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (user && pathname === '/login') {
-    const homeUrl = request.nextUrl.clone();
-    homeUrl.pathname = '/home';
-    return NextResponse.redirect(homeUrl);
+    const billingUrl = request.nextUrl.clone();
+    billingUrl.pathname = '/billing/onion';
+    return NextResponse.redirect(billingUrl);
   }
 
   return supabaseResponse;

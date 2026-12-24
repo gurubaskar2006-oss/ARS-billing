@@ -72,15 +72,21 @@ export async function PATCH(
     const body = (await request.json()) as {
       name: string;
       shopName?: string;
-      mobile: string;
+      mobile?: string;
       whatsappNumber?: string;
       address?: string;
       notes?: string;
       isActive?: boolean;
     };
 
-    const mobile = normalizeIndianPhone(body.mobile);
-    const whatsappNumber = body.whatsappNumber ? normalizeIndianPhone(body.whatsappNumber) : mobile;
+    if (!body.name || body.name.trim().length < 2) {
+      return NextResponse.json({ error: 'Customer name is required' }, { status: 400 });
+    }
+
+    const mobile = body.mobile?.trim() ? normalizeIndianPhone(body.mobile) : '';
+    const whatsappNumber = body.whatsappNumber?.trim()
+      ? normalizeIndianPhone(body.whatsappNumber)
+      : mobile;
 
     const supabase = await createClient();
     const { data, error } = await supabase

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getApiBusinessContext } from '@/lib/auth/context';
 import { createClient } from '@/lib/supabase/server';
 import { rupeesToPaise } from '@/lib/financial/money';
+import { updateProductPricesSchema } from '@/lib/validators/schemas';
 
 export async function POST(request: Request) {
   const ctx = await getApiBusinessContext();
@@ -9,14 +10,15 @@ export async function POST(request: Request) {
   if (ctx.role === 'viewer') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
   try {
-    const body = (await request.json()) as {
-      updates: Array<{ productId: string; priceRupees: string; reason?: string }>;
-      defaultReason?: string;
-    };
-
-    if (!Array.isArray(body.updates) || body.updates.length === 0) {
-      return NextResponse.json({ error: 'No price updates provided' }, { status: 400 });
+    const raw = await request.json();
+    const parsed = updateProductPricesSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? 'No price updates provided' },
+        { status: 400 }
+      );
     }
+    const body = parsed.data;
 
     const formatted = body.updates.map((u) => ({
       product_id: u.productId,

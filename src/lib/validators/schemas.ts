@@ -113,3 +113,50 @@ export const cancelInvoiceSchema = z.object({
   invoiceId: z.string().uuid(),
   reason: z.string().trim().min(3, 'Please provide a cancellation reason').max(300),
 });
+
+export const updateSettingsSchema = z.object({
+  businessName: z.string().trim().min(2, 'Business name is required').max(120),
+  ownerName: z.string().trim().min(2, 'Owner name is required').max(100),
+  contactNumber: phoneSchema,
+  whatsappNumber: phoneSchema,
+  email: z.string().trim().email('Invalid email address').optional().or(z.literal('')),
+  address: z.string().trim().min(5, 'Business address is required').max(300),
+  invoicePrefix: z.string().trim().min(1).max(12).regex(/^[A-Z0-9-]+$/i),
+  onionInvoicePrefix: z.string().trim().min(1).max(12).regex(/^[A-Z0-9-]+$/i).optional().default('ON'),
+  functionInvoicePrefix: z.string().trim().min(1).max(12).regex(/^[A-Z0-9-]+$/i).optional().default('FN'),
+  defaultBillLayout: z.enum(['compact', 'full_catalogue']).optional().default('full_catalogue'),
+  receiptPrefix: z.string().trim().min(1).max(12).regex(/^[A-Z0-9-]+$/i),
+  invoiceFooter: z.string().trim().max(300).optional().or(z.literal('')),
+  showPoweredBy: z.boolean().default(true),
+  stockTrackingEnabled: z.boolean().default(true),
+  defaultLowStockThreshold: z.number().int().min(0).default(10),
+  gstin: z.string().trim().max(15).optional().or(z.literal('')),
+  taxEnabled: z.boolean().default(false),
+  defaultTaxRateBps: z.number().int().min(0).max(5000).default(0),
+});
+
+export const adjustInventorySchema = z.object({
+  productId: z.string().uuid('Select a valid product'),
+  movementType: z.enum([
+    'stock_received',
+    'damaged_stock',
+    'spoiled_stock',
+    'manual_adjustment',
+    'opening_stock',
+  ]),
+  quantity: z.number().int().refine((v) => v !== 0, 'Quantity cannot be zero'),
+  reason: z.string().trim().max(300).optional().or(z.literal('')),
+});
+
+export const updateProductPricesSchema = z.object({
+  updates: z
+    .array(
+      z.object({
+        productId: z.string().uuid('Invalid product ID'),
+        priceRupees: z.string().trim().min(1, 'Selling price is required'),
+        reason: z.string().trim().max(200).optional(),
+      })
+    )
+    .min(1, 'No price updates provided'),
+  defaultReason: z.string().trim().max(200).optional(),
+});

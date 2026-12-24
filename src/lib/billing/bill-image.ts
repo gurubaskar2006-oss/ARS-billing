@@ -49,6 +49,7 @@ export interface BillImageData {
   businessPhone?: string | null;
   businessGstin?: string | null;
   businessFooter?: string | null;
+  businessLogoUrl?: string | null;
   brandColor?: string;
   billNumber: string;
   billType: BillType;
@@ -147,22 +148,43 @@ async function ensureFontsLoaded(): Promise<void> {
   }
 }
 
+async function loadLogoImage(url?: string | null): Promise<HTMLImageElement | null> {
+  if (!url || typeof Image === 'undefined') return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
 function drawTraditionalHeader(
   ctx: CanvasRenderingContext2D,
   data: BillImageData,
   width: number,
-  padX: number
+  padX: number,
+  logoImg: HTMLImageElement | null = null
 ): number {
   // Top navy stripe
   ctx.fillStyle = NAVY;
   ctx.fillRect(0, 0, width, 24);
+
+  // Optional actual business logo on top-left
+  if (logoImg) {
+    try {
+      ctx.drawImage(logoImg, padX, 42, 108, 108);
+    } catch {
+      // Ignore canvas taint/draw issues cleanly
+    }
+  }
 
   // Business Name (centered, bold, traditional bill style)
   let y = 96;
   ctx.textAlign = 'center';
   ctx.fillStyle = NAVY;
   ctx.font = `700 64px ${FONT_STACK}`;
-  ctx.fillText(data.businessName.toUpperCase(), width / 2, y);
+  ctx.fillText(truncateText(ctx, data.businessName.toUpperCase(), width - padX * 2 - (logoImg ? 180 : 0)), width / 2, y);
 
   // Address & Phone
   y += 46;
@@ -246,12 +268,17 @@ function drawTraditionalFooter(
   padX: number
 ): void {
   const totalPaise = Math.trunc(data.invoiceTotalPaise);
+  const prevBalancePaise = Math.trunc(data.previousBalancePaise ?? 0);
+  const hasPrevBalance = prevBalancePaise !== 0;
+  const totalPayablePaise = prevBalancePaise + totalPaise;
   const receivedPaise = Math.max(0, Math.trunc(data.amountReceivedPaise ?? 0));
-  const balancePaise = Math.max(0, totalPaise - receivedPaise);
-  const statusText = getPaymentStatusLabel(totalPaise, receivedPaise);
+  const balancePaise = hasPrevBalance
+    ? totalPayablePaise - receivedPaise
+    : Math.max(0, totalPaise - receivedPaise);
+  const statusText = getPaymentStatusLabel(hasPrevBalance ? totalPayablePaise : totalPaise, receivedPaise);
 
   const boxW = width - padX * 2;
-  const boxH = 260;
+  const boxH = hasPrevBalance ? 300 : 260;
   ctx.fillStyle = '#FFFFFF';
   ctx.strokeStyle = NAVY;
   ctx.lineWidth = 3;
@@ -296,31 +323,68 @@ function drawTraditionalFooter(
   ctx.lineTo(splitX, startY + boxH);
   ctx.stroke();
 
-  // Right side: Total / Amount Received / Balance Amount
-  const rowH = boxH / 3;
-  const rows: Array<{ label: string; value: string; bg: string; fg: string; bold?: boolean }> = [
-    {
-      label: 'Total Amount / மொத்தம்',
-      value: formatINR(totalPaise),
-      bg: NAVY_LIGHT,
-      fg: NAVY,
-      bold: true,
-    },
-    {
-      label: 'Amount Received / பெற்ற தொகை',
-      value: formatINR(receivedPaise),
-      bg: '#FFFFFF',
-      fg: '#15803D',
-      bold: true,
-    },
-    {
-      label: 'Balance Amount / மீதித் தொகை',
-      value: formatINR(balancePaise),
-      bg: balancePaise > 0 ? '#FEF2F2' : '#F0FDF4',
-      fg: balancePaise > 0 ? '#B91C1C' : '#15803D',
-      bold: true,
-    },
-  ];
+  // Right side: Total / (Optional Previous Balance + Total Payable) / Received / Final Balance
+  const rows: Array<{ label: string; value: string; bg: string; fg: string; bold?: boolean }> = hasPrevBalance
+    ? [
+        {
+          label: 'Current Bill / இன்றைய பில்',
+          value: formatINR(totalPaise),
+          bg: NAVY_LIGHT,
+          fg: NAVY,
+          bold: true,
+        },
+        {
+          label: prevBalancePaise < 0 ? 'Previous Advance / முன் பணம்' : 'Previous Balance / முன் பாக்கி',
+          value: prevBalancePaise < 0 ? `${formatINR(Math.abs(prevBalancePaise))} Cr` : formatINR(prevBalancePaise),
+          bg: '#FFFFFF',
+          fg: TEXT_DARK,
+        },
+        {
+          label: 'Total Payable / மொத்த தொகை',
+          value: formatINR(totalPayablePaise),
+          bg: NAVY_LIGHT,
+          fg: NAVY,
+          bold: true,
+        },
+        {
+          label: 'Amount Received / பெற்ற தொகை',
+          value: formatINR(receivedPaise),
+          bg: '#FFFFFF',
+          fg: '#15803D',
+          bold: true,
+        },
+        {
+          label: balancePaise < 0 ? 'Advance Credit / முன் பணம்' : 'Balance Amount / மீதித் தொகை',
+          value: balancePaise < 0 ? `${formatINR(Math.abs(balancePaise))} Adv` : formatINR(balancePaise),
+          bg: balancePaise > 0 ? '#FEF2F2' : '#F0FDF4',
+          fg: balancePaise > 0 ? '#B91C1C' : '#15803D',
+          bold: true,
+        },
+      ]
+    : [
+        {
+          label: 'Total Amount / மொத்தம்',
+          value: formatINR(totalPaise),
+          bg: NAVY_LIGHT,
+          fg: NAVY,
+          bold: true,
+        },
+        {
+          label: 'Amount Received / பெற்ற தொகை',
+          value: formatINR(receivedPaise),
+          bg: '#FFFFFF',
+          fg: '#15803D',
+          bold: true,
+        },
+        {
+          label: 'Balance Amount / மீதித் தொகை',
+          value: formatINR(balancePaise),
+          bg: balancePaise > 0 ? '#FEF2F2' : '#F0FDF4',
+          fg: balancePaise > 0 ? '#B91C1C' : '#15803D',
+          bold: true,
+        },
+      ];
+  const rowH = boxH / rows.length;
 
   rows.forEach((r, i) => {
     const ry = startY + i * rowH;
@@ -442,7 +506,8 @@ async function generateTraditionalFunctionBillPng(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
 
-  const tableTopY = drawTraditionalHeader(ctx, data, width, padX);
+  const logoImg = await loadLogoImage(data.businessLogoUrl);
+  const tableTopY = drawTraditionalHeader(ctx, data, width, padX, logoImg);
 
   // Relative column widths inside each half table (sum = tableW)
   // S.No | Tamil | English | KGS | RATE | AMOUNT
@@ -646,7 +711,8 @@ async function generateTraditionalOnionBillPng(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
 
-  const tableTopY = drawTraditionalHeader(ctx, data, width, padX);
+  const logoImg = await loadLogoImage(data.businessLogoUrl);
+  const tableTopY = drawTraditionalHeader(ctx, data, width, padX, logoImg);
 
   // Table header
   ctx.fillStyle = NAVY;

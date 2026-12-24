@@ -68,10 +68,10 @@ export function InvoiceDetailClient({
 
   const billImageData: BillImageData = React.useMemo(
     () => ({
-      businessName,
-      businessAddress,
-      businessPhone,
-      businessGstin,
+      businessName: invoice.business_name_snapshot || businessName,
+      businessAddress: invoice.business_address_snapshot || businessAddress,
+      businessPhone: invoice.business_phone_snapshot || businessPhone,
+      businessGstin: invoice.business_gstin_snapshot || businessGstin,
       businessFooter,
       billNumber: invoice.invoice_number,
       billType,

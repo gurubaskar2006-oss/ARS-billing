@@ -59,6 +59,41 @@ export async function POST(request: Request) {
     }
 
     const supabase = await createClient();
+
+    // Verify unit compatibility for inventory-tracked products (prevent silent stock drift)
+    const productIds = Array.from(new Set(d.items.map((it) => it.productId)));
+    const { data: prodRows } = await supabase
+      .from('products')
+      .select('id, name, unit, track_inventory')
+      .eq('business_id', ctx.businessId)
+      .in('id', productIds);
+
+    const { data: settingsRow } = await supabase
+      .from('business_settings')
+      .select('stock_tracking_enabled')
+      .eq('business_id', ctx.businessId)
+      .single();
+
+    if (settingsRow?.stock_tracking_enabled && prodRows) {
+      const prodMap = new Map(prodRows.map((p) => [p.id, p]));
+      for (const item of d.items) {
+        const p = prodMap.get(item.productId);
+        if (
+          p &&
+          p.track_inventory &&
+          item.unit &&
+          item.unit.trim().toLowerCase() !== p.unit.trim().toLowerCase()
+        ) {
+          return NextResponse.json(
+            {
+              error: `"${p.name}" tracks stock in "${p.unit}". Please bill in "${p.unit}" (or disable stock tracking for this product in Products & Rates) to prevent inventory mismatch.`,
+            },
+            { status: 400 }
+          );
+        }
+      }
+    }
+
     const { data, error } = await supabase.rpc('create_invoice_tx', {
       p_business_id: ctx.businessId,
       p_user_id: ctx.userId,

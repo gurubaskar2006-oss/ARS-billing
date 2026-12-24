@@ -168,6 +168,11 @@ export interface Invoice {
   delivery_location?: string | null;
   customer_name_snapshot?: string | null;
   customer_phone_snapshot?: string | null;
+  business_name_snapshot?: string | null;
+  business_address_snapshot?: string | null;
+  business_phone_snapshot?: string | null;
+  business_gstin_snapshot?: string | null;
+  template_version?: string | null;
   cancellation_reason: string | null;
   cancelled_at: string | null;
   cancelled_by: string | null;

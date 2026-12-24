@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Loader2,
   LayoutList,
+  HardDrive,
 } from 'lucide-react';
 import { GlassButton, GlassDialog } from '@/components/glass';
 import {
@@ -20,6 +21,11 @@ import {
   type BillImageData,
   type GeneratedBillImagePart,
 } from '@/lib/billing/bill-image';
+import {
+  getAutoSaveEnabled,
+  saveBlobToLocalFolder,
+  type LocalRecordCategory,
+} from '@/lib/billing/local-storage';
 import { buildInvoiceWhatsAppText, buildWaMeUrl, shareImagesViaWebShare } from '@/lib/whatsapp/provider';
 import type { BillLayout } from '@/types/database';
 
@@ -45,10 +51,49 @@ export function BillImagePreviewDialog({
   const [parts, setParts] = React.useState<GeneratedBillImagePart[]>([]);
   const [activeIdx, setActiveIdx] = React.useState(0);
   const [generating, setGenerating] = React.useState(false);
+  const [localSaveState, setLocalSaveState] = React.useState<{
+    status: 'idle' | 'saved' | 'error';
+    message?: string;
+  }>({ status: 'idle' });
+  const autoSavedRef = React.useRef<string | null>(null);
 
   const setLayout = React.useCallback((next: BillLayout) => {
     setLayoutOverride(next);
   }, []);
+
+  const savePartsLocally = React.useCallback(
+    async (
+      generated: GeneratedBillImagePart[],
+      data: BillImageData,
+      requestPermissionIfNeeded: boolean
+    ) => {
+      const category: LocalRecordCategory =
+        data.billType === 'function' ? 'Function Bills' : 'Onion Bills';
+      let lastPath = '';
+      for (const part of generated) {
+        const res = await saveBlobToLocalFolder({
+          blob: part.blob,
+          filename: part.filename,
+          category,
+          isoDate: data.issuedAt,
+          requestPermissionIfNeeded,
+        });
+        if (!res.ok) {
+          setLocalSaveState({
+            status: 'error',
+            message: res.error ?? 'Could not save to local folder. Use Save Image below.',
+          });
+          return;
+        }
+        lastPath = res.savedPath ?? part.filename;
+      }
+      setLocalSaveState({
+        status: 'saved',
+        message: `Saved locally to ${lastPath}`,
+      });
+    },
+    []
+  );
 
   React.useEffect(() => {
     if (!open || !billData) return;
@@ -56,9 +101,20 @@ export function BillImagePreviewDialog({
     const run = async () => {
       setGenerating(true);
       setActiveIdx(0);
+      setLocalSaveState({ status: 'idle' });
       try {
         const res = await generateBillPngImages({ ...billData, layout });
-        if (!cancelled) setParts(res);
+        if (cancelled) return;
+        setParts(res);
+        // Auto-save to local folder once per unique posted bill number
+        const saveKey = `${billData.billNumber}-${layout}`;
+        if (billData.billNumber !== 'DRAFT' && autoSavedRef.current !== saveKey) {
+          const autoSave = await getAutoSaveEnabled();
+          if (autoSave && !cancelled) {
+            autoSavedRef.current = saveKey;
+            await savePartsLocally(res, billData, false);
+          }
+        }
       } catch {
         if (!cancelled) toast.error('Could not generate the bill image. Please try again.');
       } finally {
@@ -69,7 +125,7 @@ export function BillImagePreviewDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, billData, layout]);
+  }, [open, billData, layout, savePartsLocally]);
 
   const activePart = parts[activeIdx] ?? null;
 
@@ -231,6 +287,31 @@ export function BillImagePreviewDialog({
               Next Part
               <ChevronRight className="h-4 w-4" />
             </GlassButton>
+          </div>
+        )}
+
+        {/* Local Folder Save Status / Retry */}
+        {localSaveState.status !== 'idle' && (
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs ${
+              localSaveState.status === 'saved'
+                ? 'bg-[var(--status-success-bg)] text-[var(--status-success)]'
+                : 'bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <HardDrive className="h-3.5 w-3.5 shrink-0" />
+              {localSaveState.message}
+            </span>
+            {localSaveState.status === 'error' && billData && parts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void savePartsLocally(parts, billData, true)}
+                className="font-bold underline cursor-pointer"
+              >
+                Retry Local Save
+              </button>
+            )}
           </div>
         )}
 
