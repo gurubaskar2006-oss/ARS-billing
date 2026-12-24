@@ -1,0 +1,115 @@
+import { z } from 'zod';
+import { tryNormalizeIndianPhone } from '@/lib/financial/phone';
+
+const phoneSchema = z
+  .string()
+  .trim()
+  .min(10, 'Enter a valid 10-digit mobile number')
+  .refine((val) => tryNormalizeIndianPhone(val) !== null, {
+    message: 'Enter a valid Indian mobile number (10 digits starting with 6-9)',
+  });
+
+export const onboardingSchema = z.object({
+  businessName: z.string().trim().min(2, 'Business name is required').max(120),
+  ownerName: z.string().trim().min(2, 'Owner name is required').max(100),
+  contactNumber: phoneSchema,
+  whatsappNumber: phoneSchema,
+  email: z.string().trim().email('Invalid email address').optional().or(z.literal('')),
+  address: z.string().trim().min(5, 'Business address is required').max(300),
+  invoicePrefix: z
+    .string()
+    .trim()
+    .min(2)
+    .max(10)
+    .regex(/^[A-Z0-9-]+$/i, 'Use letters, numbers, or hyphens only')
+    .default('INV'),
+  receiptPrefix: z
+    .string()
+    .trim()
+    .min(2)
+    .max(10)
+    .regex(/^[A-Z0-9-]+$/i, 'Use letters, numbers, or hyphens only')
+    .default('PAY'),
+  gstin: z
+    .string()
+    .trim()
+    .max(15)
+    .optional()
+    .or(z.literal('')),
+  taxEnabled: z.boolean().default(false),
+  defaultTaxRateBps: z.number().int().min(0).max(5000).default(0),
+});
+
+export const customerSchema = z.object({
+  name: z.string().trim().min(2, 'Customer name is required').max(120),
+  shopName: z.string().trim().max(120).optional().or(z.literal('')),
+  mobile: phoneSchema.optional().or(z.literal('')),
+  whatsappNumber: phoneSchema.optional().or(z.literal('')),
+  address: z.string().trim().max(300).optional().or(z.literal('')),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+  openingBalanceRupees: z.string().trim().optional().or(z.literal('')),
+  openingBalanceType: z.enum(['outstanding', 'advance']).default('outstanding'),
+});
+
+export const productSchema = z.object({
+  name: z.string().trim().min(2, 'Product name is required').max(120),
+  tamilName: z.string().trim().max(160).optional().or(z.literal('')),
+  category: z
+    .enum(['onions', 'vegetables', 'leafy_vegetables', 'chinese_exotic', 'fruits', 'other'])
+    .optional()
+    .default('onions'),
+  aliases: z.array(z.string().trim().max(60)).optional().default([]),
+  tamilVerified: z.boolean().optional().default(true),
+  billingModule: z.enum(['onion', 'function', 'both']).optional().default('both'),
+  productCode: z.string().trim().min(2, 'Product code is required').max(30),
+  description: z.string().trim().max(300).optional().or(z.literal('')),
+  unit: z.string().trim().min(1).max(30).default('Sack'),
+  priceRupees: z.string().trim().optional().default('0'),
+  currentStock: z.number().int().min(0).default(0),
+  trackInventory: z.boolean().default(true),
+  lowStockThreshold: z.number().int().min(0).default(10),
+});
+
+export const createInvoiceSchema = z.object({
+  customerId: z.string().uuid('Select a customer'),
+  idempotencyKey: z.string().min(8).max(120),
+  billType: z.enum(['onion', 'function']).optional().default('onion'),
+  eventType: z
+    .enum(['marriage', 'reception', 'catering', 'birthday', 'religious', 'corporate', 'other'])
+    .nullable()
+    .optional(),
+  functionName: z.string().trim().max(160).optional().or(z.literal('')),
+  functionDate: z.string().trim().max(20).optional().or(z.literal('')),
+  deliveryDate: z.string().trim().max(20).optional().or(z.literal('')),
+  deliveryLocation: z.string().trim().max(300).optional().or(z.literal('')),
+  items: z
+    .array(
+      z.object({
+        productId: z.string().uuid(),
+        quantity: z.number().positive('Quantity must be greater than 0'),
+        quantityMilli: z.number().int().positive().optional(),
+        unit: z.string().trim().min(1).max(30).optional(),
+        unitPricePaise: z.number().int().nonnegative(),
+        savePreferredPrice: z.boolean().optional().default(false),
+      })
+    )
+    .min(1, 'Add at least one item to the bill'),
+  amountReceivedPaise: z.number().int().nonnegative().default(0),
+  paymentMethod: z.enum(['cash', 'upi', 'bank_transfer', 'other']).nullable().optional(),
+  discountPaise: z.number().int().nonnegative().default(0),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+});
+
+export const recordPaymentSchema = z.object({
+  customerId: z.string().uuid('Select a customer'),
+  idempotencyKey: z.string().min(8).max(120),
+  amountPaise: z.number().int().positive('Payment amount must be greater than ₹0'),
+  paymentMethod: z.enum(['cash', 'upi', 'bank_transfer', 'other']),
+  referenceNumber: z.string().trim().max(100).optional().or(z.literal('')),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+});
+
+export const cancelInvoiceSchema = z.object({
+  invoiceId: z.string().uuid(),
+  reason: z.string().trim().min(3, 'Please provide a cancellation reason').max(300),
+});

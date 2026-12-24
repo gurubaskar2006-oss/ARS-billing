@@ -1,0 +1,242 @@
+// Core domain & database types for TradeFlow (6th Civilians Corporation)
+// All monetary values are integer paise (1 INR = 100 paise)
+
+export type BusinessRole = 'owner' | 'manager' | 'clerk' | 'viewer';
+export type InvoiceStatus = 'draft' | 'posted' | 'cancelled';
+export type PaymentMethod = 'cash' | 'upi' | 'bank_transfer' | 'other';
+export type PriceSource = 'standard' | 'preferred' | 'negotiated';
+export type AppearancePreference = 'light' | 'dark' | 'system';
+export type BillType = 'onion' | 'function';
+export type BillLayout = 'compact' | 'full_catalogue';
+export type ProductCategory =
+  | 'onions'
+  | 'vegetables'
+  | 'leafy_vegetables'
+  | 'chinese_exotic'
+  | 'fruits'
+  | 'other';
+export type BillingModule = 'onion' | 'function' | 'both';
+export type FunctionEventType =
+  | 'marriage'
+  | 'reception'
+  | 'catering'
+  | 'birthday'
+  | 'religious'
+  | 'corporate'
+  | 'other';
+
+export type LedgerTransactionType =
+  | 'opening_balance'
+  | 'invoice_debit'
+  | 'payment_credit'
+  | 'credit_note'
+  | 'debit_adjustment'
+  | 'refund'
+  | 'invoice_reversal'
+  | 'authorized_correction';
+
+export type InventoryMovementType =
+  | 'opening_stock'
+  | 'stock_received'
+  | 'sale'
+  | 'sale_reversal'
+  | 'damaged_stock'
+  | 'spoiled_stock'
+  | 'manual_adjustment';
+
+export interface Business {
+  id: string;
+  name: string;
+  owner_name: string;
+  contact_number: string;
+  whatsapp_number: string;
+  email: string | null;
+  address: string;
+  logo_path: string | null;
+  is_demo: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BusinessSettings {
+  business_id: string;
+  invoice_prefix: string;
+  receipt_prefix: string;
+  next_invoice_seq: number;
+  next_receipt_seq: number;
+  onion_invoice_prefix?: string;
+  function_invoice_prefix?: string;
+  next_onion_seq?: number;
+  next_function_seq?: number;
+  default_bill_layout?: BillLayout;
+  currency_code: string;
+  currency_symbol: string;
+  timezone: string;
+  gstin: string | null;
+  tax_enabled: boolean;
+  default_tax_rate_bps: number;
+  invoice_footer: string | null;
+  show_powered_by: boolean;
+  stock_tracking_enabled: boolean;
+  default_low_stock_threshold: number;
+  appearance_preference: AppearancePreference;
+  whatsapp_cloud_enabled: boolean;
+  updated_at: string;
+}
+
+export interface Customer {
+  id: string;
+  business_id: string;
+  customer_code: string;
+  name: string;
+  shop_name: string | null;
+  mobile: string;
+  whatsapp_number: string;
+  address: string | null;
+  notes: string | null;
+  current_balance_paise: number;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Product {
+  id: string;
+  business_id: string;
+  product_code: string;
+  name: string;
+  tamil_name?: string | null;
+  category?: ProductCategory;
+  aliases?: string[];
+  tamil_verified?: boolean;
+  billing_module?: BillingModule;
+  description: string | null;
+  unit: string;
+  current_price_paise: number;
+  current_stock: number;
+  track_inventory: boolean;
+  low_stock_threshold: number;
+  sort_order: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductPriceHistory {
+  id: string;
+  business_id: string;
+  product_id: string;
+  previous_price_paise: number;
+  new_price_paise: number;
+  reason: string | null;
+  changed_by: string | null;
+  changed_at: string;
+}
+
+export interface CustomerProductPrice {
+  id: string;
+  business_id: string;
+  customer_id: string;
+  product_id: string;
+  preferred_price_paise: number;
+  updated_at: string;
+}
+
+export interface Invoice {
+  id: string;
+  business_id: string;
+  customer_id: string;
+  invoice_number: string;
+  bill_type?: BillType;
+  status: InvoiceStatus;
+  subtotal_paise: number;
+  tax_paise: number;
+  discount_paise: number;
+  invoice_total_paise: number;
+  previous_balance_paise: number;
+  total_payable_paise: number;
+  amount_received_paise: number;
+  closing_balance_paise: number;
+  payment_method: PaymentMethod | null;
+  notes: string | null;
+  event_type?: FunctionEventType | null;
+  function_name?: string | null;
+  function_date?: string | null;
+  delivery_date?: string | null;
+  delivery_location?: string | null;
+  customer_name_snapshot?: string | null;
+  customer_phone_snapshot?: string | null;
+  cancellation_reason: string | null;
+  cancelled_at: string | null;
+  cancelled_by: string | null;
+  issued_at: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface InvoiceItem {
+  id: string;
+  business_id: string;
+  invoice_id: string;
+  product_id: string;
+  product_name: string;
+  tamil_name?: string | null;
+  unit: string;
+  quantity: number;
+  quantity_milli?: number | null;
+  standard_price_paise: number;
+  unit_price_paise: number;
+  line_total_paise: number;
+  price_source: PriceSource;
+  created_at: string;
+}
+
+export interface Payment {
+  id: string;
+  business_id: string;
+  customer_id: string;
+  invoice_id: string | null;
+  receipt_number: string;
+  amount_paise: number;
+  payment_method: PaymentMethod;
+  reference_number: string | null;
+  notes: string | null;
+  previous_balance_paise: number;
+  closing_balance_paise: number;
+  is_reversed: boolean;
+  received_at: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface CustomerLedgerEntry {
+  id: string;
+  business_id: string;
+  customer_id: string;
+  transaction_type: LedgerTransactionType;
+  invoice_id: string | null;
+  payment_id: string | null;
+  debit_paise: number;
+  credit_paise: number;
+  balance_after_paise: number;
+  description: string;
+  reference_info: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface InventoryMovement {
+  id: string;
+  business_id: string;
+  product_id: string;
+  movement_type: InventoryMovementType;
+  quantity_delta: number;
+  previous_stock: number;
+  updated_stock: number;
+  invoice_id: string | null;
+  reason: string | null;
+  created_by: string | null;
+  created_at: string;
+}
