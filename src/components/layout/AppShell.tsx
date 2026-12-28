@@ -30,7 +30,10 @@ import { ThemeSwitcher } from './ThemeSwitcher';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { ConnectionBadge } from './ConnectionBadge';
 import { SearchCommandMenu } from './SearchCommandMenu';
+import { PwaInstallButton } from '@/components/pwa/PwaInstallButton';
+import { clearSessionCachesOnLogout } from '@/lib/pwa/clear-session-caches';
 import { useLanguage } from '@/components/providers/LanguageProvider';
+import { useQueryClient } from '@tanstack/react-query';
 import { formatBusinessDate } from '@/lib/financial/date';
 import { createClient } from '@/lib/supabase/client';
 import { SHOP_BRANDING } from '@/config/branding';
@@ -86,6 +89,7 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const { t } = useLanguage();
+  const queryClient = useQueryClient();
   const [collapsed, setCollapsed] = React.useState(false);
   const [moreOpen, setMoreOpen] = React.useState(false);
   const [mgmtExpanded, setMgmtExpanded] = React.useState(() =>
@@ -102,6 +106,8 @@ export function AppShell({
   const handleLogout = async () => {
     const supabase = createClient();
     await supabase.auth.signOut();
+    queryClient.clear();
+    await clearSessionCachesOnLogout();
     router.push('/login');
     router.refresh();
   };
@@ -287,6 +293,7 @@ export function AppShell({
               </div>
               <SearchCommandMenu />
               <ConnectionBadge />
+              <PwaInstallButton />
               <LanguageSwitcher />
               <ThemeSwitcher />
 

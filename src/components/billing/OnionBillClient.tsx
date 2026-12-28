@@ -492,6 +492,7 @@ export function OnionBillClient({
       billType: 'onion',
       issuedAt: new Date().toISOString(),
       timezone,
+      customerId: selectedCustomer.id,
       customerName: selectedCustomer.name,
       customerPhone: selectedCustomer.whatsapp_number || selectedCustomer.mobile || null,
       notes: notes || null,

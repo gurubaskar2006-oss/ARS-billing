@@ -1,11 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="116" fill="#176B50"/>
-  <rect x="36" y="36" width="440" height="440" rx="90" fill="url(#g)" fill-opacity="0.25" stroke="#68B99A" stroke-opacity="0.45" stroke-width="4"/>
-  <path d="M150 170H362M256 170V362M182 278C182 236 214 210 256 210C298 210 330 236 330 278C330 320 298 346 256 346" stroke="#F4F7F5" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
-  <defs>
-    <linearGradient id="g" x1="36" y1="36" x2="476" y2="476" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FFFFFF" stop-opacity="0.5"/>
-      <stop offset="1" stop-color="#176B50" stop-opacity="0"/>
-    </linearGradient>
-  </defs>
+  <rect width="512" height="512" rx="112" fill="#7A1E24"/>
+  <rect x="26" y="26" width="460" height="460" rx="90" stroke="#F3DBDD" stroke-opacity="0.7" stroke-width="6"/>
+  <ellipse cx="256" cy="224" rx="186" ry="112" fill="#FFFFFF"/>
+  <ellipse cx="256" cy="224" rx="170" ry="96" fill="#5C141A"/>
+  <text x="256" y="264" text-anchor="middle" font-family="Arial, Segoe UI, sans-serif" font-size="116" font-weight="800" fill="#FFFFFF">ARS</text>
+  <text x="256" y="405" text-anchor="middle" font-family="Arial, Segoe UI, sans-serif" font-size="48" font-weight="700" letter-spacing="4" fill="#F3DBDD">BILLING</text>
 </svg>

@@ -19,17 +19,21 @@ const notoTamil = Noto_Sans_Tamil({
 });
 
 export const metadata: Metadata = {
-  title: `${SHOP_BRANDING.shopName} — Billing & Accounts`,
-  description: `${SHOP_BRANDING.shopName} (${SHOP_BRANDING.shopSubtitle}) — Wholesale billing, customer ledger & onion stock management.`,
+  title: 'ARS Garden Billing',
+  description: 'Customized Wholesale Onion and Function Order Billing Software — Developed by 6TH CIVILIANS',
   manifest: '/manifest.webmanifest',
   icons: {
-    icon: SHOP_BRANDING.appIcon,
-    apple: SHOP_BRANDING.appIcon,
+    icon: [
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+      { url: '/icons/icon-192.svg', type: 'image/svg+xml' },
+    ],
+    apple: [{ url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' }],
   },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: SHOP_BRANDING.shopName,
+    title: 'ARS Billing',
   },
 };
 

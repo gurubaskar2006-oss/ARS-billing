@@ -63,6 +63,7 @@ export interface BillImageData {
   billType: BillType;
   issuedAt: string;
   timezone?: string;
+  customerId?: string | null;
   customerName: string;
   customerPhone?: string | null;
   eventType?: string | null;
@@ -153,8 +154,10 @@ function formatPlainAmount(paise: number): string {
   return rem === 0 ? whole : `${whole}.${String(rem).padStart(2, '0')}`;
 }
 
-function getPaymentStatusLabel(totalPaise: number, receivedPaise: number): string {
-  if (totalPaise > 0 && receivedPaise >= totalPaise) return 'PAID / முழுமையாக செலுத்தப்பட்டது';
+export function getPaymentStatusLabel(currentBillTotalPaise: number, receivedPaise: number): string {
+  if (currentBillTotalPaise > 0 && receivedPaise >= currentBillTotalPaise) {
+    return 'PAID / முழுமையாக செலுத்தப்பட்டது';
+  }
   if (receivedPaise > 0) return 'PARTIALLY PAID / பகுதி செலுத்தப்பட்டது';
   return 'UNPAID / செலுத்தப்படவில்லை';
 }
@@ -305,7 +308,9 @@ function drawTraditionalFooter(
   const balancePaise = hasPrevBalance
     ? totalPayablePaise - receivedPaise
     : Math.max(0, totalPaise - receivedPaise);
-  const statusText = getPaymentStatusLabel(hasPrevBalance ? totalPayablePaise : totalPaise, receivedPaise);
+  // Current bill payment status is evaluated against THIS invoice total,
+  // distinct from any carried-forward previous customer balance.
+  const statusText = getPaymentStatusLabel(totalPaise, receivedPaise);
 
   const boxW = width - padX * 2;
   const boxH = hasPrevBalance ? 300 : 260;
@@ -844,39 +849,83 @@ function drawArsGardenHeader(
   ctx.stroke();
 
   // Customer / Invoice No / Date & Time Strip
+  // Dynamically measure BOTH the Tamil label and the right-aligned Bill No/Date
+  // so customer names NEVER overlap either side.
   const boxY = ruleY + 14;
-  const boxH = 92;
+  ctx.textAlign = 'right';
+  ctx.font = `800 30px ${FONT_STACK}`;
+  const billNoText = `Bill No: ${data.billNumber}`;
+  const billNoW = ctx.measureText(billNoText).width;
+
+  ctx.font = `600 22px ${FONT_STACK}`;
+  const dateText = formatBusinessDateTime(data.issuedAt, data.timezone ?? 'Asia/Kolkata');
+  const dateW = ctx.measureText(dateText).width;
+  const rightColW = Math.max(billNoW, dateW) + 48;
+
+  ctx.textAlign = 'left';
+  ctx.font = `700 22px ${FONT_STACK}`;
+  const custLabel = 'To / வாடிக்கையாளர்:';
+  const custLabelW = ctx.measureText(custLabel).width;
+  const nameStartX = padX + 20 + custLabelW + 18;
+  const maxNameW = Math.max(180, width - padX - rightColW - nameStartX - 24);
+
+  // Measure & wrap long customer names cleanly across up to 2 lines
+  ctx.font = `700 28px ${FONT_STACK}`;
+  const words = data.customerName.trim().split(/\s+/).filter(Boolean);
+  const nameLines: string[] = [];
+  let currentLine = '';
+  for (const w of words) {
+    const candidate = currentLine ? `${currentLine} ${w}` : w;
+    if (ctx.measureText(candidate).width <= maxNameW) {
+      currentLine = candidate;
+    } else {
+      if (currentLine) nameLines.push(currentLine);
+      currentLine = w;
+      if (nameLines.length === 1) break;
+    }
+  }
+  if (currentLine && nameLines.length < 2) nameLines.push(currentLine);
+  if (nameLines.length === 0) nameLines.push(data.customerName);
+  if (nameLines.length === 2) {
+    nameLines[1] = truncateText(ctx, nameLines[1], maxNameW);
+  } else {
+    nameLines[0] = truncateText(ctx, nameLines[0], maxNameW);
+  }
+
+  const boxH = nameLines.length > 1 ? 122 : 98;
   ctx.fillStyle = MAROON_LIGHT;
   ctx.strokeStyle = accent;
   ctx.lineWidth = 2;
   ctx.fillRect(padX, boxY, width - padX * 2, boxH);
   ctx.strokeRect(padX, boxY, width - padX * 2, boxH);
 
+  // Left: label + measured customer name + phone
   ctx.textAlign = 'left';
   ctx.fillStyle = accent;
   ctx.font = `700 22px ${FONT_STACK}`;
-  ctx.fillText('To / வாடிக்கையாளர்:', padX + 20, boxY + 34);
+  ctx.fillText(custLabel, padX + 20, boxY + 36);
+
   ctx.fillStyle = TEXT_DARK;
-  ctx.font = `700 29px ${FONT_STACK}`;
-  ctx.fillText(truncateText(ctx, data.customerName, 920), padX + 240, boxY + 34);
+  ctx.font = `700 28px ${FONT_STACK}`;
+  nameLines.forEach((line, idx) => {
+    ctx.fillText(line, nameStartX, boxY + 36 + idx * 34);
+  });
 
   if (data.customerPhone) {
     ctx.fillStyle = TEXT_MUTED;
     ctx.font = `500 22px ${FONT_STACK}`;
-    ctx.fillText(`Mobile: ${formatPhoneForDisplay(data.customerPhone)}`, padX + 20, boxY + 72);
+    const phoneY = nameLines.length > 1 ? boxY + 104 : boxY + 76;
+    ctx.fillText(`Mobile: ${formatPhoneForDisplay(data.customerPhone)}`, padX + 20, phoneY);
   }
 
+  // Right: Bill No & Date/Time
   ctx.textAlign = 'right';
   ctx.fillStyle = accent;
   ctx.font = `800 30px ${FONT_STACK}`;
-  ctx.fillText(`Bill No: ${data.billNumber}`, width - padX - 20, boxY + 36);
+  ctx.fillText(billNoText, width - padX - 20, boxY + 38);
   ctx.fillStyle = TEXT_DARK;
   ctx.font = `600 22px ${FONT_STACK}`;
-  ctx.fillText(
-    formatBusinessDateTime(data.issuedAt, data.timezone ?? 'Asia/Kolkata'),
-    width - padX - 20,
-    boxY + 72
-  );
+  ctx.fillText(dateText, width - padX - 20, boxY + 76);
 
   return boxY + boxH + 18;
 }
@@ -900,7 +949,9 @@ function drawArsGardenFooter(
   const balancePaise = hasPrevBalance
     ? totalPayablePaise - receivedPaise
     : Math.max(0, totalPaise - receivedPaise);
-  const statusText = getPaymentStatusLabel(hasPrevBalance ? totalPayablePaise : totalPaise, receivedPaise);
+  // Current bill payment status is evaluated against THIS invoice total,
+  // distinct from any carried-forward previous customer balance.
+  const statusText = getPaymentStatusLabel(totalPaise, receivedPaise);
 
   const boxW = width - padX * 2;
   const boxH = hasPrevBalance ? 305 : 240;

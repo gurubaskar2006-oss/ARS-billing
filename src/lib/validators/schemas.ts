@@ -124,6 +124,10 @@ export const updateSettingsSchema = z.object({
   whatsappNumber: phoneSchema,
   email: z.string().trim().email('Invalid email address').optional().or(z.literal('')),
   address: z.string().trim().min(5, 'Business address is required').max(300),
+  shopNumber: z.string().trim().max(40).optional().or(z.literal('')),
+  businessDescription: z.string().trim().max(160).optional().or(z.literal('')),
+  secondaryContact: z.string().trim().max(25).optional().or(z.literal('')),
+  gpayNumber: z.string().trim().max(25).optional().or(z.literal('')),
   invoicePrefix: z.string().trim().min(1).max(12).regex(/^[A-Z0-9-]+$/i),
   onionInvoicePrefix: z.string().trim().min(1).max(12).regex(/^[A-Z0-9-]+$/i).optional().default('ON'),
   functionInvoicePrefix: z.string().trim().min(1).max(12).regex(/^[A-Z0-9-]+$/i).optional().default('FN'),
@@ -138,18 +142,37 @@ export const updateSettingsSchema = z.object({
   defaultTaxRateBps: z.number().int().min(0).max(5000).default(0),
 });
 
-export const adjustInventorySchema = z.object({
-  productId: z.string().uuid('Select a valid product'),
-  movementType: z.enum([
-    'stock_received',
-    'damaged_stock',
-    'spoiled_stock',
-    'manual_adjustment',
-    'opening_stock',
-  ]),
-  quantity: z.number().int().refine((v) => v !== 0, 'Quantity cannot be zero'),
-  reason: z.string().trim().max(300).optional().or(z.literal('')),
-});
+export const adjustInventorySchema = z
+  .object({
+    productId: z.string().uuid('Select a valid product'),
+    movementType: z.enum([
+      'stock_received',
+      'damaged_stock',
+      'spoiled_stock',
+      'manual_adjustment',
+      'opening_stock',
+      'reconciliation',
+    ]),
+    quantity: z.number().optional(),
+    weightMilli: z.number().int().optional(),
+    mode: z.enum(['delta', 'set_balance']).optional().default('delta'),
+    bagCount: z.number().int().positive().nullable().optional(),
+    occurredAt: z.string().optional(),
+    reason: z.string().trim().max(300).optional().or(z.literal('')),
+  })
+  .superRefine((data, ctx) => {
+    const val = typeof data.weightMilli === 'number' ? data.weightMilli : data.quantity;
+    if (typeof val !== 'number' || Number.isNaN(val)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enter a valid weight in kilograms' });
+      return;
+    }
+    const isSetMode = data.movementType === 'reconciliation' || data.mode === 'set_balance';
+    if (isSetMode && val < 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Physical stock weight cannot be negative' });
+    } else if (!isSetMode && val === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Quantity cannot be zero' });
+    }
+  });
 
 export const updateProductPricesSchema = z.object({
   updates: z

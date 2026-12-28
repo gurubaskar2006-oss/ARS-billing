@@ -89,6 +89,7 @@ export function InvoiceDetailClient({
       billType,
       issuedAt: invoice.issued_at,
       timezone,
+      customerId: customer.id,
       customerName: invoice.customer_name_snapshot || customer.name,
       customerPhone: invoice.customer_phone_snapshot || customer.whatsapp_number || customer.mobile || null,
       eventType: invoice.event_type ?? null,

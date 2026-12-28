@@ -24,35 +24,23 @@ export interface PaymentShareSummary {
 }
 
 export function buildInvoiceWhatsAppText(s: InvoiceShareSummary): string {
-  const prev = classifyBalance(s.previousBalancePaise);
   const closing = classifyBalance(s.closingBalancePaise);
-
-  const prevLine =
-    prev.kind === 'advance'
-      ? `Previous advance: ${formatINR(prev.amountPaise)}`
-      : `Previous outstanding: ${formatINR(prev.amountPaise)}`;
 
   const closingLine =
     closing.kind === 'advance'
-      ? `Advance credit: ${formatINR(closing.amountPaise)}`
+      ? `Advance Credit: ${formatINR(closing.amountPaise)}`
       : closing.kind === 'settled'
-        ? `Remaining outstanding: ₹0 (Settled)`
-        : `Remaining outstanding: ${formatINR(closing.amountPaise)}`;
+        ? `Pending Balance: ₹0 (Settled)`
+        : `Pending Balance: ${formatINR(closing.amountPaise)}`;
 
   return [
     `Hello ${s.customerName},`,
     ``,
-    `Thank you for your purchase from ${s.businessName}.`,
-    ``,
     `Invoice: ${s.invoiceNumber}`,
-    `Current purchase: ${formatINR(s.invoiceTotalPaise)}`,
-    prevLine,
-    `Payment received: ${formatINR(s.amountReceivedPaise)}`,
+    `Amount: ${formatINR(s.invoiceTotalPaise)}`,
     closingLine,
     ``,
-    `Please find your invoice attached.`,
-    ``,
-    `Thank you for your business.`,
+    `Thank you! — ${s.businessName}`,
   ].join('\n');
 }
 

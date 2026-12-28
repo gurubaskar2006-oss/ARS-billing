@@ -696,6 +696,7 @@ export function FunctionBillClient({
       billType: 'function',
       issuedAt: new Date().toISOString(),
       timezone,
+      customerId: selectedCustomer.id,
       customerName: selectedCustomer.name,
       customerPhone: selectedCustomer.whatsapp_number || selectedCustomer.mobile || null,
       eventType: eventType || null,

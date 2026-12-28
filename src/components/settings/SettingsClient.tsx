@@ -30,6 +30,10 @@ export function SettingsClient({
     whatsappNumber: business.whatsapp_number,
     email: business.email ?? '',
     address: business.address,
+    shopNumber: settings.shop_number ?? '',
+    businessDescription: settings.business_description ?? '',
+    secondaryContact: settings.secondary_contact ?? '',
+    gpayNumber: settings.gpay_number ?? '',
     invoicePrefix: settings.invoice_prefix,
     onionInvoicePrefix: settings.onion_invoice_prefix ?? 'ON',
     functionInvoicePrefix: settings.function_invoice_prefix ?? 'FN',
@@ -85,6 +89,13 @@ export function SettingsClient({
       </div>
 
       <form onSubmit={handleSave} className="space-y-5">
+        {business.is_demo && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-300">
+            <strong>Demo profile active:</strong> Update the Business Profile below with{' '}
+            <strong>ARS GARDEN VEGETABLES</strong> details and click <strong>Save Settings</strong> so all new bills and WhatsApp messages use your real shop identity.
+          </div>
+        )}
+
         {/* Language / Tamil Mode Switcher Card */}
         <GlassCard variant="strong" className="p-5 space-y-3 bg-[var(--bg-elevated)]">
           <div className="flex items-center gap-2">
@@ -148,6 +159,30 @@ export function SettingsClient({
               required
               value={form.whatsappNumber}
               onChange={(e) => setForm({ ...form, whatsappNumber: e.target.value })}
+            />
+            <GlassInput
+              label="Shop Number (e.g. A-104)"
+              value={form.shopNumber}
+              placeholder="A-104"
+              onChange={(e) => setForm({ ...form, shopNumber: e.target.value })}
+            />
+            <GlassInput
+              label="Business Description"
+              value={form.businessDescription}
+              placeholder="Onion & Potato Commission Agent"
+              onChange={(e) => setForm({ ...form, businessDescription: e.target.value })}
+            />
+            <GlassInput
+              label="Secondary Contact (Optional)"
+              value={form.secondaryContact}
+              placeholder="9884993328"
+              onChange={(e) => setForm({ ...form, secondaryContact: e.target.value })}
+            />
+            <GlassInput
+              label="G-Pay Number (Optional)"
+              value={form.gpayNumber}
+              placeholder="9840788756"
+              onChange={(e) => setForm({ ...form, gpayNumber: e.target.value })}
             />
             <GlassInput
               label="Email (Optional)"

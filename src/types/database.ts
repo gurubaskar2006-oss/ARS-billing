@@ -42,7 +42,8 @@ export type InventoryMovementType =
   | 'sale_reversal'
   | 'damaged_stock'
   | 'spoiled_stock'
-  | 'manual_adjustment';
+  | 'manual_adjustment'
+  | 'reconciliation';
 
 export interface Business {
   id: string;
@@ -121,6 +122,12 @@ export interface Product {
   pricing_basis?: 'per_kg' | 'per_unit';
   current_price_paise: number;
   current_stock: number;
+  current_stock_milli?: number | null;
+  low_stock_threshold_milli?: number | null;
+  stock_unit?: string;
+  stock_reconciled?: boolean;
+  stock_reconciled_at?: string | null;
+  stock_reconciled_by?: string | null;
   track_inventory: boolean;
   low_stock_threshold: number;
   sort_order: number;
@@ -248,6 +255,11 @@ export interface InventoryMovement {
   quantity_delta: number;
   previous_stock: number;
   updated_stock: number;
+  quantity_milli?: number | null;
+  previous_stock_milli?: number | null;
+  updated_stock_milli?: number | null;
+  bag_count?: number | null;
+  unit_snapshot?: string | null;
   invoice_id: string | null;
   reason: string | null;
   created_by: string | null;

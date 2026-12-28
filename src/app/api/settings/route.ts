@@ -27,16 +27,20 @@ export async function PATCH(request: Request) {
 
     const supabase = await createClient();
 
+    const trimmedName = body.businessName.trim();
+    const isStillDemoName = /lasalgaon|\(demo\)/i.test(trimmedName);
+
     const [{ error: bizErr }, { error: setErr }] = await Promise.all([
       supabase
         .from('businesses')
         .update({
-          name: body.businessName.trim(),
+          name: trimmedName,
           owner_name: body.ownerName.trim(),
           contact_number: contactNumber,
           whatsapp_number: whatsappNumber,
           email: body.email?.trim() || null,
           address: body.address.trim(),
+          ...(isStillDemoName ? {} : { is_demo: false }),
           updated_at: new Date().toISOString(),
         })
         .eq('id', ctx.businessId),
@@ -46,6 +50,10 @@ export async function PATCH(request: Request) {
           invoice_prefix: body.invoicePrefix.trim().toUpperCase(),
           onion_invoice_prefix: (body.onionInvoicePrefix?.trim() || 'ON').toUpperCase(),
           function_invoice_prefix: (body.functionInvoicePrefix?.trim() || 'FN').toUpperCase(),
+          shop_number: body.shopNumber?.trim() || null,
+          business_description: body.businessDescription?.trim() || null,
+          secondary_contact: body.secondaryContact?.trim() || null,
+          gpay_number: body.gpayNumber?.trim() || null,
           default_bill_layout: body.defaultBillLayout === 'full_catalogue' ? 'full_catalogue' : 'compact',
           receipt_prefix: body.receiptPrefix.trim().toUpperCase(),
           invoice_footer: body.invoiceFooter?.trim() || null,

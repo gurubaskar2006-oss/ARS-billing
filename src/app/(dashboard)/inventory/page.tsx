@@ -14,10 +14,10 @@ export default async function InventoryPage() {
       .order('sort_order', { ascending: true }),
     supabase
       .from('inventory_movements')
-      .select('*, products(name, product_code)')
+      .select('*, products(name, tamil_name, product_code, unit, stock_unit), invoices(invoice_number)')
       .eq('business_id', ctx.businessId)
       .order('created_at', { ascending: false })
-      .limit(50),
+      .limit(200),
   ]);
 
   return (

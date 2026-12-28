@@ -16,8 +16,10 @@ import {
   ZoomIn,
   ZoomOut,
   AlertTriangle,
+  Phone,
+  MessageCircle,
 } from 'lucide-react';
-import { GlassButton, GlassDialog } from '@/components/glass';
+import { GlassButton, GlassDialog, GlassInput } from '@/components/glass';
 import {
   generateBillPngImages,
   type BillImageData,
@@ -29,6 +31,7 @@ import {
   type LocalRecordCategory,
 } from '@/lib/billing/local-storage';
 import { maskPhoneNumber } from '@/lib/billing/filename';
+import { tryNormalizeIndianPhone } from '@/lib/financial/phone';
 import { formatINR } from '@/lib/financial/money';
 import { buildInvoiceWhatsAppText, buildWaMeUrl, shareImagesViaWebShare } from '@/lib/whatsapp/provider';
 import type { BillLayout } from '@/types/database';
@@ -57,11 +60,20 @@ export function BillImagePreviewDialog({
   const [showFullPreview, setShowFullPreview] = React.useState(false);
   const [zoomed, setZoomed] = React.useState(false);
   const [copying, setCopying] = React.useState(false);
+  const [sharingNative, setSharingNative] = React.useState(false);
   const [localSaveState, setLocalSaveState] = React.useState<{
     status: LocalSaveStatus;
     message?: string;
   }>({ status: 'idle' });
+
+  // Inline Add Phone Number prompt when customer has no valid phone number
+  const [phoneOverride, setPhoneOverride] = React.useState<string | null>(null);
+  const [showPhonePrompt, setShowPhonePrompt] = React.useState(false);
+  const [phoneInput, setPhoneInput] = React.useState('');
+  const [savingPhone, setSavingPhone] = React.useState(false);
+
   const autoSavedRef = React.useRef<string | null>(null);
+  const effectivePhone = phoneOverride ?? billData?.customerPhone ?? '';
 
   const savePartsLocally = React.useCallback(
     async (
@@ -113,6 +125,8 @@ export function BillImagePreviewDialog({
       setGenerating(true);
       setShowFullPreview(false);
       setZoomed(false);
+      setShowPhonePrompt(false);
+      setPhoneOverride(null);
       setLocalSaveState({ status: 'idle' });
       try {
         const res = await generateBillPngImages({ ...billData, layout: defaultLayout });
@@ -174,61 +188,136 @@ export function BillImagePreviewDialog({
     try {
       const copied = await tryCopyImageToClipboard(activePart.blob);
       if (copied) {
-        toast.success('Bill image copied! Press Ctrl+V inside WhatsApp to paste it.');
+        toast.success('Bill image copied. Paste into the customer\'s WhatsApp chat and press Send.');
       } else {
-        toast.info('Clipboard image copy is not supported here. Use Save Image (PNG).');
+        toast.info('Clipboard image copy is not supported here. Use Save PNG to attach manually.');
       }
     } finally {
       setCopying(false);
     }
   }, [activePart, tryCopyImageToClipboard]);
 
+  const openDirectWhatsAppChat = React.useCallback(
+    async (phoneToUse: string) => {
+      if (!billData || !activePart) return;
+
+      const normalized = tryNormalizeIndianPhone(phoneToUse);
+      if (!normalized) {
+        setPhoneInput(phoneToUse);
+        setShowPhonePrompt(true);
+        return;
+      }
+
+      const text = buildInvoiceWhatsAppText({
+        businessName: billData.businessName,
+        customerName: billData.customerName,
+        customerPhone: normalized,
+        invoiceNumber: billData.billNumber,
+        invoiceTotalPaise: billData.invoiceTotalPaise,
+        previousBalancePaise: billData.previousBalancePaise ?? 0,
+        amountReceivedPaise: billData.amountReceivedPaise ?? 0,
+        closingBalancePaise: billData.closingBalancePaise ?? 0,
+      });
+
+      const waUrl = buildWaMeUrl(normalized, text);
+
+      // Copy actual PNG image to clipboard FIRST using user activation, then open exact customer chat.
+      // NEVER invoke navigator.share() here — avoids the generic Windows Share popup!
+      const clipboardPromise = tryCopyImageToClipboard(activePart.blob);
+
+      // Open the exact customer's WhatsApp chat immediately within the user gesture
+      // so popup blockers do not block window.open after async clipboard I/O.
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+
+      const copied = await clipboardPromise;
+      if (copied) {
+        toast.success(
+          'Bill image copied. Paste into the customer\'s WhatsApp chat and press Send.',
+          { duration: 7000 }
+        );
+      } else {
+        if (localSaveState.status !== 'saved') {
+          handleSaveImages();
+        }
+        toast.info(
+          'Clipboard copy unavailable. Bill PNG downloaded — attach it manually in the WhatsApp chat that just opened.',
+          { duration: 7000 }
+        );
+      }
+    },
+    [billData, activePart, localSaveState.status, tryCopyImageToClipboard, handleSaveImages]
+  );
+
   const handleShareWhatsApp = React.useCallback(async () => {
     if (!billData || parts.length === 0) return;
-
-    const text = buildInvoiceWhatsAppText({
-      businessName: billData.businessName,
-      customerName: billData.customerName,
-      customerPhone: billData.customerPhone ?? '',
-      invoiceNumber: billData.billNumber,
-      invoiceTotalPaise: billData.invoiceTotalPaise,
-      previousBalancePaise: billData.previousBalancePaise ?? 0,
-      amountReceivedPaise: billData.amountReceivedPaise ?? 0,
-      closingBalancePaise: billData.closingBalancePaise ?? 0,
-    });
-
-    // Mobile native share sheet (does not claim recipient auto-selection)
-    const result = await shareImagesViaWebShare({
-      blobs: parts.map((p) => ({ blob: p.blob, filename: p.filename })),
-      title: `Bill ${billData.billNumber}`,
-      text,
-    });
-
-    if (result === 'shared') {
-      toast.success('Share sheet opened with your bill PNG. Choose the recipient in WhatsApp.');
+    if (!tryNormalizeIndianPhone(effectivePhone)) {
+      setPhoneInput(effectivePhone);
+      setShowPhonePrompt(true);
       return;
     }
-    if (result === 'cancelled') return;
+    await openDirectWhatsAppChat(effectivePhone);
+  }, [billData, parts.length, effectivePhone, openDirectWhatsAppChat]);
 
-    // Desktop workflow: copy image to clipboard if possible + download if not auto-saved
-    const copied = activePart ? await tryCopyImageToClipboard(activePart.blob) : false;
-    if (localSaveState.status !== 'saved') {
-      handleSaveImages();
+  const handleSaveMissingPhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = tryNormalizeIndianPhone(phoneInput);
+    if (!normalized) {
+      toast.error('Enter a valid 10-digit Indian mobile number (or international +number)');
+      return;
     }
 
-    toast.info(
-      copied
-        ? 'Image copied & ready! Paste (Ctrl+V) in the WhatsApp chat that just opened.'
-        : 'Bill PNG downloaded. Please attach the saved image manually inside WhatsApp.',
-      { duration: 6500 }
-    );
-
-    if (billData.customerPhone) {
-      window.open(buildWaMeUrl(billData.customerPhone, text), '_blank', 'noopener,noreferrer');
-    } else {
-      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    setSavingPhone(true);
+    try {
+      if (billData?.customerId) {
+        const res = await fetch(`/api/customers/${billData.customerId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mobile: normalized, whatsappNumber: normalized }),
+        });
+        if (!res.ok) {
+          const err = (await res.json()) as { error?: string };
+          toast.error(err.error ?? 'Could not save phone number');
+          return;
+        }
+      }
+      setPhoneOverride(normalized);
+      setShowPhonePrompt(false);
+      toast.success('Phone number saved!');
+      await openDirectWhatsAppChat(normalized);
+    } catch {
+      toast.error('Network error saving phone number');
+    } finally {
+      setSavingPhone(false);
     }
-  }, [billData, parts, activePart, localSaveState.status, tryCopyImageToClipboard, handleSaveImages]);
+  };
+
+  // Secondary action ONLY: generic OS share menu (never triggered by primary Share on WhatsApp button)
+  const handleMoreSharingOptions = async () => {
+    if (!billData || parts.length === 0) return;
+    setSharingNative(true);
+    try {
+      const text = buildInvoiceWhatsAppText({
+        businessName: billData.businessName,
+        customerName: billData.customerName,
+        customerPhone: effectivePhone,
+        invoiceNumber: billData.billNumber,
+        invoiceTotalPaise: billData.invoiceTotalPaise,
+        previousBalancePaise: billData.previousBalancePaise ?? 0,
+        amountReceivedPaise: billData.amountReceivedPaise ?? 0,
+        closingBalancePaise: billData.closingBalancePaise ?? 0,
+      });
+      const result = await shareImagesViaWebShare({
+        blobs: parts.map((p) => ({ blob: p.blob, filename: p.filename })),
+        title: `Bill ${billData.billNumber}`,
+        text,
+      });
+      if (result === 'fallback_needed') {
+        toast.info('System share menu is not supported on this browser. Use Share on WhatsApp or Save PNG.');
+      }
+    } finally {
+      setSharingNative(false);
+    }
+  };
 
   const handlePrint = () => {
     if (parts.length === 0) return;
@@ -249,13 +338,13 @@ export function BillImagePreviewDialog({
     win.document.close();
   };
 
-  // Keyboard shortcuts while completion dialog is open: F9 (WhatsApp), Ctrl+Enter (New Bill)
+  // Keyboard shortcuts while completion dialog is open: F9 (Direct WhatsApp), Ctrl+Enter (New Bill)
   React.useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F9') {
         e.preventDefault();
-        if (!generating && parts.length > 0) void handleShareWhatsApp();
+        if (!generating && parts.length > 0 && !showPhonePrompt) void handleShareWhatsApp();
       } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         if (onCreateNew) onCreateNew();
@@ -264,7 +353,7 @@ export function BillImagePreviewDialog({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, generating, parts.length, handleShareWhatsApp, onCreateNew, onOpenChange]);
+  }, [open, generating, parts.length, showPhonePrompt, handleShareWhatsApp, onCreateNew, onOpenChange]);
 
   const totalPaise = billData?.invoiceTotalPaise ?? 0;
   const receivedPaise = billData?.amountReceivedPaise ?? 0;
@@ -288,7 +377,7 @@ export function BillImagePreviewDialog({
                 <span>{billData.billNumber}</span>
               </div>
               <span className="text-xs font-medium text-[var(--text-secondary)]">
-                {billData.customerName} · {maskPhoneNumber(billData.customerPhone)}
+                {billData.customerName} · {maskPhoneNumber(effectivePhone)}
               </span>
             </div>
 
@@ -314,7 +403,7 @@ export function BillImagePreviewDialog({
               </div>
             </div>
 
-            {/* Honest Local Image Saving Status */}
+            {/* Honest Local Image Saving Status (distinct from Image Ready) */}
             <div
               className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
                 localSaveState.status === 'saved'
@@ -336,7 +425,7 @@ export function BillImagePreviewDialog({
                   ? 'Preparing bill PNG image...'
                   : localSaveState.status === 'idle'
                     ? activePart
-                      ? `Ready: ${activePart.filename}`
+                      ? `Image Ready: ${activePart.filename}`
                       : 'Preparing image...'
                     : localSaveState.message}
               </span>
@@ -352,6 +441,45 @@ export function BillImagePreviewDialog({
                 )}
             </div>
           </div>
+        )}
+
+        {/* Inline Add Phone Number prompt when customer has no valid phone */}
+        {showPhonePrompt && (
+          <form
+            onSubmit={handleSaveMissingPhone}
+            className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5"
+          >
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+              <Phone className="h-4 w-4" />
+              <span>Add Customer WhatsApp Number</span>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              No valid phone number is saved for <strong>{billData?.customerName}</strong>. Enter it once to open their direct WhatsApp chat.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <div className="flex-1 min-w-[180px]">
+                <GlassInput
+                  type="tel"
+                  required
+                  autoFocus
+                  placeholder="e.g. 9840788756"
+                  value={phoneInput}
+                  onChange={(e) => setPhoneInput(e.target.value)}
+                />
+              </div>
+              <GlassButton type="submit" size="sm" loading={savingPhone}>
+                Save &amp; Open WhatsApp
+              </GlassButton>
+              <GlassButton
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setShowPhonePrompt(false)}
+              >
+                Cancel
+              </GlassButton>
+            </div>
+          </form>
         )}
 
         {/* Optional Expandable Full Bill Preview (fit-to-screen with zoom) */}
@@ -378,11 +506,11 @@ export function BillImagePreviewDialog({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <GlassButton
             size="lg"
-            className="w-full min-h-12 font-bold"
+            className="w-full min-h-12 font-bold bg-[#15803D] hover:bg-[#166534] text-white"
             onClick={() => void handleShareWhatsApp()}
             disabled={generating || parts.length === 0}
           >
-            <Share2 className="h-4.5 w-4.5" />
+            <MessageCircle className="h-4.5 w-4.5" />
             <span>Share on WhatsApp</span>
             <kbd className="hidden sm:inline ml-1 rounded bg-white/20 px-1.5 py-0.5 text-[10px]">F9</kbd>
           </GlassButton>
@@ -436,6 +564,16 @@ export function BillImagePreviewDialog({
             >
               <Download className="h-3.5 w-3.5" />
               Save PNG
+            </GlassButton>
+            <GlassButton
+              size="sm"
+              variant="ghost"
+              loading={sharingNative}
+              onClick={() => void handleMoreSharingOptions()}
+              disabled={generating || parts.length === 0}
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              More Sharing Options
             </GlassButton>
             <GlassButton
               size="sm"

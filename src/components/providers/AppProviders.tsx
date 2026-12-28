@@ -5,6 +5,7 @@ import { ThemeProvider } from './ThemeProvider';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import { LanguageProvider } from './LanguageProvider';
+import { PwaUpdateBanner } from '@/components/pwa/PwaUpdateBanner';
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const [queryClient] = React.useState(
@@ -19,26 +20,12 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       })
   );
 
-  React.useEffect(() => {
-    if (!('serviceWorker' in navigator)) return;
-    if (process.env.NODE_ENV === 'production') {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
-    } else {
-      // Unregister stale service workers in dev so cached chunks never break HMR
-      navigator.serviceWorker.getRegistrations().then((regs) => {
-        regs.forEach((r) => r.unregister().catch(() => {}));
-      });
-      if ('caches' in window) {
-        caches.keys().then((keys) => keys.forEach((k) => caches.delete(k).catch(() => {})));
-      }
-    }
-  }, []);
-
   return (
     <ThemeProvider>
       <LanguageProvider>
         <QueryClientProvider client={queryClient}>
           {children}
+          <PwaUpdateBanner />
           <Toaster
             position="top-right"
             richColors

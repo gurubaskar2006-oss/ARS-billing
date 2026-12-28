@@ -6,5 +6,5 @@ export default async function LoginPage({
   searchParams: Promise<{ status?: string; redirectTo?: string }>;
 }) {
   const params = await searchParams;
-  return <LoginForm statusParam={params.status} redirectTo={params.redirectTo || '/overview'} />;
+  return <LoginForm statusParam={params.status} redirectTo={params.redirectTo || '/billing/onion'} />;
 }
