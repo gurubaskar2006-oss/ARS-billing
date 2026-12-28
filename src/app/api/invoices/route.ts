@@ -78,6 +78,8 @@ export async function POST(request: Request) {
       const prodMap = new Map(prodRows.map((p) => [p.id, p]));
       for (const item of d.items) {
         const p = prodMap.get(item.productId);
+        // Allow per_kg weight billing on legacy Sack products without blocking sale
+        if (item.pricingBasis === 'per_kg') continue;
         if (
           p &&
           p.track_inventory &&
@@ -103,6 +105,9 @@ export async function POST(request: Request) {
         product_id: item.productId,
         quantity: Math.max(1, Math.round(item.quantity)),
         quantity_milli: item.quantityMilli ?? Math.round(item.quantity * 1000),
+        bag_count: item.bagCount ?? null,
+        bag_weights_kg: item.bagWeightsKg ?? null,
+        pricing_basis: item.pricingBasis ?? (d.billType === 'onion' ? 'per_kg' : 'per_unit'),
         unit: item.unit,
         unit_price_paise: item.unitPricePaise,
         save_preferred_price: item.savePreferredPrice ?? false,

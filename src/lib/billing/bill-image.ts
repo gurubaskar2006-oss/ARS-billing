@@ -22,6 +22,7 @@ import { formatINR, formatQuantityFromMilli } from '@/lib/financial/money';
 import { formatBusinessDateTime } from '@/lib/financial/date';
 import { formatPhoneForDisplay } from '@/lib/financial/phone';
 import { FUNCTION_ORDER_CATALOGUE } from '@/lib/catalogue/function-catalogue';
+import { buildBillFilename, formatUnitLabel } from './filename';
 import type { BillLayout, BillType, ProductCategory } from '@/types/database';
 
 export interface BillImageLineItem {
@@ -33,6 +34,9 @@ export interface BillImageLineItem {
   unit: string;
   unitPricePaise: number;
   lineTotalPaise: number;
+  bagCount?: number | null;
+  bagWeightsKg?: number[] | null;
+  pricingBasis?: 'per_kg' | 'per_unit';
 }
 
 export interface BillImageCatalogueEntry {
@@ -47,6 +51,10 @@ export interface BillImageData {
   businessName: string;
   businessAddress?: string | null;
   businessPhone?: string | null;
+  businessSecondaryPhone?: string | null;
+  businessShopNumber?: string | null;
+  businessDescription?: string | null;
+  businessGpayNumber?: string | null;
   businessGstin?: string | null;
   businessFooter?: string | null;
   businessLogoUrl?: string | null;
@@ -88,6 +96,9 @@ export interface GeneratedBillImagePart {
 
 const NAVY = '#1B365D';
 const NAVY_LIGHT = '#E8EEF5';
+const MAROON = '#7A1E24';
+const MAROON_LIGHT = '#FBF1F2';
+const MAROON_BORDER = '#8C2A31';
 const GRID_COLOR = '#334155';
 const TEXT_DARK = '#0F172A';
 const TEXT_MUTED = '#475569';
@@ -112,7 +123,26 @@ function formatQtyOnly(item: BillImageLineItem): string {
 }
 
 function formatQtyWithUnit(item: BillImageLineItem): string {
-  return `${formatQtyOnly(item)} ${item.unit}`;
+  return `${formatQtyOnly(item)} ${formatUnitLabel(item.unit)}`;
+}
+
+export function computeOnionBillCanvasHeight(params: {
+  itemCount: number;
+  hasTamilNames: boolean;
+  hasPrevBalance: boolean;
+  hasNotes: boolean;
+  isWeightBased?: boolean;
+  hasBagBreakdown?: boolean;
+}): number {
+  const headerBlockH = params.isWeightBased ? 360 : 345;
+  const colHeaderH = 66;
+  const rowH = params.hasBagBreakdown ? 114 : params.hasTamilNames ? 96 : 74;
+  const totalsBarH = params.isWeightBased ? 60 : 0;
+  const tableH = colHeaderH + Math.max(1, params.itemCount) * rowH + totalsBarH;
+  const footerBoxH = params.hasPrevBalance ? 305 : 240;
+  const notesPad = params.hasNotes ? 20 : 0;
+  const bottomCreditPad = 84;
+  return headerBlockH + tableH + 24 + footerBoxH + notesPad + bottomCreditPad;
 }
 
 function formatPlainAmount(paise: number): string {
@@ -673,13 +703,19 @@ async function generateTraditionalFunctionBillPng(
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Failed to export PNG'))), 'image/png', 1.0);
   });
   const dataUrl = canvas.toDataURL('image/png', 1.0);
-  const safeBillNo = data.billNumber.replace(/[^A-Za-z0-9-_]/g, '_');
+  const filename = buildBillFilename({
+    customerName: data.customerName,
+    issuedAt: data.issuedAt,
+    invoiceNumber: data.billNumber,
+    partNumber: 1,
+    totalParts: 1,
+  });
 
   return [
     {
       partNumber: 1,
       totalParts: 1,
-      filename: `Bill-${safeBillNo}.png`,
+      filename,
       blob,
       dataUrl,
     },
@@ -687,20 +723,362 @@ async function generateTraditionalFunctionBillPng(
 }
 
 /**
- * Generates the Traditional Onion Wholesale Bill PNG (same navy identity, sack units preserved).
+ * Formats G-Pay number cleanly for display (e.g. "9840788756" -> "98407 88756").
+ */
+function formatGpayDisplay(num: string): string {
+  const digits = num.replace(/\D/g, '');
+  if (digits.length === 10) {
+    return `${digits.slice(0, 5)} ${digits.slice(5)}`;
+  }
+  return formatPhoneForDisplay(num);
+}
+
+/**
+ * Draws the compact ARS Garden maroon header (mirrors the client's physical bill).
+ * Omits any unconfirmed fields (no invented GSTIN, no Lot column).
+ */
+function drawArsGardenHeader(
+  ctx: CanvasRenderingContext2D,
+  data: BillImageData,
+  width: number,
+  padX: number
+): number {
+  const accent = data.brandColor && /^#[0-9a-fA-F]{6}$/.test(data.brandColor) ? data.brandColor : MAROON;
+
+  // Top solid maroon bar
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 0, width, 18);
+
+  // Subtle top row: G-Pay on the right
+  if (data.businessGpayNumber) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = accent;
+    ctx.font = `700 24px ${FONT_STACK}`;
+    ctx.fillText(`G-Pay: ${formatGpayDisplay(data.businessGpayNumber)}`, width - padX, 54);
+  }
+
+  // Oval ARS emblem on the left (matching physical ARS Garden bill)
+  const emblemCx = padX + 104;
+  const emblemCy = 122;
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(emblemCx, emblemCy, 92, 54, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = accent;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.ellipse(emblemCx, emblemCy, 80, 44, 0, 0, Math.PI * 2);
+  ctx.fillStyle = accent;
+  ctx.fill();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `800 44px ${FONT_STACK}`;
+  const initials = data.businessName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 3)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase() || 'ARS';
+  ctx.fillText(initials, emblemCx, emblemCy + 2);
+  ctx.restore();
+  ctx.textBaseline = 'alphabetic';
+
+  // Shop number beneath emblem (e.g. A-104)
+  if (data.businessShopNumber) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = accent;
+    ctx.font = `800 32px ${FONT_STACK}`;
+    ctx.fillText(data.businessShopNumber, emblemCx, 212);
+  }
+
+  // Center-right business identity block
+  const centerX = Math.round(width * 0.54);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = accent;
+  ctx.font = `800 54px ${FONT_STACK}`;
+  ctx.fillText(
+    truncateText(ctx, data.businessName.toUpperCase(), width - padX * 2 - 240),
+    centerX,
+    108
+  );
+
+  let iy = 148;
+  if (data.businessDescription) {
+    ctx.fillStyle = accent;
+    ctx.font = `600 26px ${FONT_STACK}`;
+    ctx.fillText(truncateText(ctx, data.businessDescription, width - padX * 2 - 260), centerX, iy);
+    iy += 36;
+  }
+
+  if (data.businessAddress) {
+    ctx.fillStyle = TEXT_DARK;
+    ctx.font = `500 23px ${FONT_STACK}`;
+    ctx.fillText(truncateText(ctx, data.businessAddress, width - padX * 2 - 260), centerX, iy);
+    iy += 34;
+  }
+
+  const phones: string[] = [];
+  if (data.businessPhone) phones.push(formatPhoneForDisplay(data.businessPhone));
+  if (data.businessSecondaryPhone && data.businessSecondaryPhone !== data.businessPhone) {
+    phones.push(formatPhoneForDisplay(data.businessSecondaryPhone));
+  }
+  if (phones.length > 0) {
+    ctx.fillStyle = accent;
+    ctx.font = `700 23px ${FONT_STACK}`;
+    ctx.fillText(`Ph: ${phones.join('  /  ')}`, centerX, iy);
+  }
+
+  // Double maroon rule
+  const ruleY = 236;
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(padX, ruleY);
+  ctx.lineTo(width - padX, ruleY);
+  ctx.stroke();
+
+  // Customer / Invoice No / Date & Time Strip
+  const boxY = ruleY + 14;
+  const boxH = 92;
+  ctx.fillStyle = MAROON_LIGHT;
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2;
+  ctx.fillRect(padX, boxY, width - padX * 2, boxH);
+  ctx.strokeRect(padX, boxY, width - padX * 2, boxH);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = accent;
+  ctx.font = `700 22px ${FONT_STACK}`;
+  ctx.fillText('To / வாடிக்கையாளர்:', padX + 20, boxY + 34);
+  ctx.fillStyle = TEXT_DARK;
+  ctx.font = `700 29px ${FONT_STACK}`;
+  ctx.fillText(truncateText(ctx, data.customerName, 920), padX + 240, boxY + 34);
+
+  if (data.customerPhone) {
+    ctx.fillStyle = TEXT_MUTED;
+    ctx.font = `500 22px ${FONT_STACK}`;
+    ctx.fillText(`Mobile: ${formatPhoneForDisplay(data.customerPhone)}`, padX + 20, boxY + 72);
+  }
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = accent;
+  ctx.font = `800 30px ${FONT_STACK}`;
+  ctx.fillText(`Bill No: ${data.billNumber}`, width - padX - 20, boxY + 36);
+  ctx.fillStyle = TEXT_DARK;
+  ctx.font = `600 22px ${FONT_STACK}`;
+  ctx.fillText(
+    formatBusinessDateTime(data.issuedAt, data.timezone ?? 'Asia/Kolkata'),
+    width - padX - 20,
+    boxY + 72
+  );
+
+  return boxY + boxH + 18;
+}
+
+/**
+ * Draws the compact ARS Garden maroon payment summary directly below the table.
+ */
+function drawArsGardenFooter(
+  ctx: CanvasRenderingContext2D,
+  data: BillImageData,
+  startY: number,
+  width: number,
+  padX: number
+): void {
+  const accent = data.brandColor && /^#[0-9a-fA-F]{6}$/.test(data.brandColor) ? data.brandColor : MAROON;
+  const totalPaise = Math.trunc(data.invoiceTotalPaise);
+  const prevBalancePaise = Math.trunc(data.previousBalancePaise ?? 0);
+  const hasPrevBalance = prevBalancePaise !== 0;
+  const totalPayablePaise = prevBalancePaise + totalPaise;
+  const receivedPaise = Math.max(0, Math.trunc(data.amountReceivedPaise ?? 0));
+  const balancePaise = hasPrevBalance
+    ? totalPayablePaise - receivedPaise
+    : Math.max(0, totalPaise - receivedPaise);
+  const statusText = getPaymentStatusLabel(hasPrevBalance ? totalPayablePaise : totalPaise, receivedPaise);
+
+  const boxW = width - padX * 2;
+  const boxH = hasPrevBalance ? 305 : 240;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.fillRect(padX, startY, boxW, boxH);
+  ctx.strokeRect(padX, startY, boxW, boxH);
+
+  // Left side: Status, Mode, G-Pay, Notes, Authorized Sign
+  const splitX = padX + Math.round(boxW * 0.54);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = accent;
+  ctx.font = `700 23px ${FONT_STACK}`;
+  ctx.fillText(truncateText(ctx, `Status: ${statusText}`, splitX - padX - 40), padX + 24, startY + 42);
+
+  let leftY = startY + 78;
+  if (data.paymentMethod && receivedPaise > 0) {
+    ctx.fillStyle = TEXT_DARK;
+    ctx.font = `600 21px ${FONT_STACK}`;
+    ctx.fillText(`Payment Mode: ${data.paymentMethod.toUpperCase()}`, padX + 24, leftY);
+    leftY += 32;
+  }
+
+  if (data.businessGpayNumber) {
+    ctx.fillStyle = accent;
+    ctx.font = `700 22px ${FONT_STACK}`;
+    ctx.fillText(`G-Pay: ${formatGpayDisplay(data.businessGpayNumber)}`, padX + 24, leftY);
+    leftY += 32;
+  }
+
+  if (data.notes) {
+    ctx.fillStyle = TEXT_MUTED;
+    ctx.font = `500 20px ${FONT_STACK}`;
+    ctx.fillText(truncateText(ctx, `Note: ${data.notes}`, splitX - padX - 40), padX + 24, leftY);
+  }
+
+  // Signature line near bottom-left
+  const sigY = startY + boxH - 46;
+  ctx.strokeStyle = MAROON_BORDER;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(padX + 24, sigY);
+  ctx.lineTo(padX + 430, sigY);
+  ctx.stroke();
+  ctx.fillStyle = TEXT_DARK;
+  ctx.font = `600 20px ${FONT_STACK}`;
+  ctx.fillText(`For ${data.businessName}`, padX + 24, sigY + 26);
+
+  // Vertical divider
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(splitX, startY);
+  ctx.lineTo(splitX, startY + boxH);
+  ctx.stroke();
+
+  const rows: Array<{ label: string; value: string; bg: string; fg: string }> = hasPrevBalance
+    ? [
+        {
+          label: 'Current Purchase / இன்றைய பில்',
+          value: formatINR(totalPaise),
+          bg: MAROON_LIGHT,
+          fg: accent,
+        },
+        {
+          label: prevBalancePaise < 0 ? 'Previous Advance / முன் பணம்' : 'Previous Pending / முன் பாக்கி',
+          value: prevBalancePaise < 0 ? `${formatINR(Math.abs(prevBalancePaise))} Cr` : formatINR(prevBalancePaise),
+          bg: '#FFFFFF',
+          fg: TEXT_DARK,
+        },
+        {
+          label: 'Total Payable / மொத்த தொகை',
+          value: formatINR(totalPayablePaise),
+          bg: MAROON_LIGHT,
+          fg: accent,
+        },
+        {
+          label: 'Payment Received / பெற்ற தொகை',
+          value: formatINR(receivedPaise),
+          bg: '#FFFFFF',
+          fg: '#15803D',
+        },
+        {
+          label: balancePaise < 0 ? 'Advance Credit / முன் பணம்' : 'Remaining Pending / மீதி பாக்கி',
+          value: balancePaise < 0 ? `${formatINR(Math.abs(balancePaise))} Adv` : formatINR(balancePaise),
+          bg: balancePaise > 0 ? '#FEF2F2' : '#F0FDF4',
+          fg: balancePaise > 0 ? '#B91C1C' : '#15803D',
+        },
+      ]
+    : [
+        {
+          label: 'Current Purchase / இன்றைய பில்',
+          value: formatINR(totalPaise),
+          bg: MAROON_LIGHT,
+          fg: accent,
+        },
+        {
+          label: 'Payment Received / பெற்ற தொகை',
+          value: formatINR(receivedPaise),
+          bg: '#FFFFFF',
+          fg: '#15803D',
+        },
+        {
+          label: 'Remaining Pending / மீதி பாக்கி',
+          value: formatINR(balancePaise),
+          bg: balancePaise > 0 ? '#FEF2F2' : '#F0FDF4',
+          fg: balancePaise > 0 ? '#B91C1C' : '#15803D',
+        },
+      ];
+
+  const rowH = boxH / rows.length;
+  rows.forEach((r, i) => {
+    const ry = startY + i * rowH;
+    ctx.fillStyle = r.bg;
+    ctx.fillRect(splitX + 1, ry + 1, padX + boxW - splitX - 2, rowH - 2);
+    if (i > 0) {
+      ctx.strokeStyle = MAROON_BORDER;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(splitX, ry);
+      ctx.lineTo(padX + boxW, ry);
+      ctx.stroke();
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = TEXT_DARK;
+    ctx.font = `600 22px ${FONT_STACK}`;
+    ctx.fillText(r.label, splitX + 20, ry + rowH / 2 + 7);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = r.fg;
+    ctx.font = `800 30px ${FONT_STACK}`;
+    ctx.fillText(r.value, padX + boxW - 20, ry + rowH / 2 + 9);
+  });
+
+  // Footer note
+  ctx.textAlign = 'center';
+  ctx.fillStyle = TEXT_MUTED;
+  ctx.font = `500 19px ${FONT_STACK}`;
+  ctx.fillText(data.businessFooter || 'Thank you for your business!', width / 2, startY + boxH + 38);
+}
+
+/**
+ * Generates the Compact Dynamic-Height ARS Garden Onion Wholesale Bill PNG.
+ *
+ * - For `per_kg` weight-based bills:
+ *   Maroon ARS Garden design matching the client's physical bill:
+ *   Columns: # | Onion Variety (Tamil + English) | Bags | Kg | Rate (₹/kg) | Amount (₹)
+ *   (Lot column intentionally omitted until confirmed by the client.)
+ *   Total Bags & Total Kg summary row + payment summary directly below.
+ *
+ * - For historical `per_unit` sack bills:
+ *   Preserves original Qty / Unit columns and calculation basis cleanly.
  */
 async function generateTraditionalOnionBillPng(
   data: BillImageData
 ): Promise<GeneratedBillImagePart[]> {
+  const isWeightBased = data.items.some((it) => it.pricingBasis === 'per_kg');
+  const hasBagBreakdown = data.items.some(
+    (it) => Array.isArray(it.bagWeightsKg) && it.bagWeightsKg.length > 0
+  );
+  const hasTamilNames = data.items.some((it) => Boolean(it.tamilName));
+  const hasPrevBalance = Math.trunc(data.previousBalancePaise ?? 0) !== 0;
+
   const width = 1800;
-  const padX = 64;
+  const padX = 56;
   const tableW = width - padX * 2;
-  const rowH = 88;
-  const headerH = 380;
-  const colHeaderH = 68;
-  const footerH = 340;
-  const minRows = Math.max(6, data.items.length);
-  const height = Math.max(1800, headerH + colHeaderH + minRows * rowH + footerH + 80);
+  const colHeaderH = 66;
+  const rowH = hasBagBreakdown ? 114 : hasTamilNames ? 96 : 74;
+
+  const height = computeOnionBillCanvasHeight({
+    itemCount: data.items.length,
+    hasTamilNames,
+    hasPrevBalance,
+    hasNotes: Boolean(data.notes),
+    isWeightBased,
+    hasBagBreakdown,
+  });
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -711,80 +1089,218 @@ async function generateTraditionalOnionBillPng(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
 
-  const logoImg = await loadLogoImage(data.businessLogoUrl);
-  const tableTopY = drawTraditionalHeader(ctx, data, width, padX, logoImg);
+  if (!isWeightBased) {
+    // Historical sack-based invoice rendering preserved intact
+    const logoImg = await loadLogoImage(data.businessLogoUrl);
+    const tableTopY = drawTraditionalHeader(ctx, data, width, padX, logoImg);
 
-  // Table header
-  ctx.fillStyle = NAVY;
-  ctx.fillRect(padX, tableTopY, tableW, colHeaderH);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = `700 24px ${FONT_STACK}`;
-  ctx.textAlign = 'center';
-  ctx.fillText('#', padX + 45, tableTopY + 42);
-  ctx.textAlign = 'left';
-  ctx.fillText('Item / வெங்காயம் வகை', padX + 100, tableTopY + 42);
-  ctx.textAlign = 'right';
-  ctx.fillText('Qty / Unit', padX + 1060, tableTopY + 42);
-  ctx.fillText('Rate (₹)', padX + 1340, tableTopY + 42);
-  ctx.fillText('Amount (₹)', width - padX - 24, tableTopY + 42);
-
-  let y = tableTopY + colHeaderH;
-  data.items.forEach((it, idx) => {
-    ctx.fillStyle = idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
-    ctx.fillRect(padX, y, tableW, rowH);
-    ctx.strokeStyle = '#94A3B8';
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(padX, y, tableW, rowH);
-
+    ctx.fillStyle = NAVY;
+    ctx.fillRect(padX, tableTopY, tableW, colHeaderH);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 24px ${FONT_STACK}`;
     ctx.textAlign = 'center';
-    ctx.fillStyle = TEXT_MUTED;
-    ctx.font = `600 24px ${FONT_STACK}`;
-    ctx.fillText(String(idx + 1), padX + 45, y + 52);
-
+    ctx.fillText('#', padX + 45, tableTopY + 42);
     ctx.textAlign = 'left';
-    if (it.tamilName) {
+    ctx.fillText('Item / வெங்காயம் வகை', padX + 100, tableTopY + 42);
+    ctx.textAlign = 'right';
+    ctx.fillText('Qty / Unit', padX + 1060, tableTopY + 42);
+    ctx.fillText('Rate (₹)', padX + 1340, tableTopY + 42);
+    ctx.fillText('Amount (₹)', width - padX - 24, tableTopY + 42);
+
+    let y = tableTopY + colHeaderH;
+    data.items.forEach((it, idx) => {
+      ctx.fillStyle = idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
+      ctx.fillRect(padX, y, tableW, rowH);
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(padX, y, tableW, rowH);
+
+      const midY = y + Math.round(rowH / 2) + 8;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = TEXT_MUTED;
+      ctx.font = `600 24px ${FONT_STACK}`;
+      ctx.fillText(String(idx + 1), padX + 45, midY);
+
+      ctx.textAlign = 'left';
+      if (it.tamilName) {
+        ctx.fillStyle = TEXT_DARK;
+        ctx.font = `700 25px ${FONT_STACK}`;
+        ctx.fillText(truncateText(ctx, it.tamilName, 740), padX + 100, y + 39);
+        ctx.fillStyle = TEXT_MUTED;
+        ctx.font = `500 21px ${FONT_STACK}`;
+        ctx.fillText(truncateText(ctx, it.productName, 740), padX + 100, y + 72);
+      } else {
+        ctx.fillStyle = TEXT_DARK;
+        ctx.font = `700 26px ${FONT_STACK}`;
+        ctx.fillText(truncateText(ctx, it.productName, 740), padX + 100, midY);
+      }
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = TEXT_DARK;
+      ctx.font = `600 25px ${FONT_STACK}`;
+      ctx.fillText(formatQtyWithUnit(it), padX + 1060, midY);
+      ctx.fillText(formatINR(it.unitPricePaise), padX + 1340, midY);
+      ctx.fillStyle = NAVY;
+      ctx.font = `700 26px ${FONT_STACK}`;
+      ctx.fillText(formatINR(it.lineTotalPaise), width - padX - 24, midY);
+
+      y += rowH;
+    });
+
+    ctx.strokeStyle = NAVY;
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(padX, tableTopY, tableW, y - tableTopY);
+
+    drawTraditionalFooter(ctx, data, y + 24, width, padX);
+  } else {
+    // New ARS Garden Maroon weight-based Onion Bill
+    const accent = data.brandColor && /^#[0-9a-fA-F]{6}$/.test(data.brandColor) ? data.brandColor : MAROON;
+    const tableTopY = drawArsGardenHeader(ctx, data, width, padX);
+
+    // Column anchors (Lot column intentionally omitted until confirmed)
+    const colSno = padX + 74;
+    const colItem = padX + 860;
+    const colBags = padX + 1020;
+    const colKg = padX + 1210;
+    const colRate = padX + 1440;
+
+    // Header bar
+    ctx.fillStyle = accent;
+    ctx.fillRect(padX, tableTopY, tableW, colHeaderH);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 24px ${FONT_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('#', padX + 37, tableTopY + 42);
+    ctx.textAlign = 'left';
+    ctx.fillText('Onion Variety / வெங்காயம் வகை', colSno + 16, tableTopY + 42);
+    ctx.textAlign = 'right';
+    ctx.fillText('Bags', colBags - 16, tableTopY + 42);
+    ctx.fillText('Kg', colKg - 16, tableTopY + 42);
+    ctx.fillText('Rate (₹/kg)', colRate - 16, tableTopY + 42);
+    ctx.fillText('Amount (₹)', width - padX - 20, tableTopY + 42);
+
+    let y = tableTopY + colHeaderH;
+    let totalBags = 0;
+    let totalWeightMilli = 0;
+
+    data.items.forEach((it, idx) => {
+      const bags = typeof it.bagCount === 'number' && it.bagCount > 0 ? it.bagCount : 0;
+      const qtyMilli =
+        typeof it.quantityMilli === 'number' && it.quantityMilli > 0
+          ? it.quantityMilli
+          : Math.round(it.quantity * 1000);
+      totalBags += bags;
+      totalWeightMilli += qtyMilli;
+
+      ctx.fillStyle = idx % 2 === 1 ? MAROON_LIGHT : '#FFFFFF';
+      ctx.fillRect(padX, y, tableW, rowH);
+      ctx.strokeStyle = MAROON_BORDER;
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(padX, y, tableW, rowH);
+
+      // Vertical dividers
+      for (const vx of [colSno, colItem, colBags, colKg, colRate]) {
+        ctx.beginPath();
+        ctx.moveTo(vx, y);
+        ctx.lineTo(vx, y + rowH);
+        ctx.stroke();
+      }
+
+      const midY = y + Math.round(rowH / 2) + 8;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = accent;
+      ctx.font = `700 24px ${FONT_STACK}`;
+      ctx.fillText(String(idx + 1), padX + 37, midY);
+
+      ctx.textAlign = 'left';
+      const maxItemW = colItem - colSno - 28;
+      const hasBags = Array.isArray(it.bagWeightsKg) && it.bagWeightsKg.length > 0;
+      if (it.tamilName) {
+        ctx.fillStyle = TEXT_DARK;
+        ctx.font = `700 25px ${FONT_STACK}`;
+        ctx.fillText(truncateText(ctx, it.tamilName, maxItemW), colSno + 16, y + (hasBags ? 34 : 38));
+        ctx.fillStyle = TEXT_MUTED;
+        ctx.font = `500 21px ${FONT_STACK}`;
+        ctx.fillText(truncateText(ctx, it.productName, maxItemW), colSno + 16, y + (hasBags ? 64 : 70));
+      } else {
+        ctx.fillStyle = TEXT_DARK;
+        ctx.font = `700 26px ${FONT_STACK}`;
+        ctx.fillText(truncateText(ctx, it.productName, maxItemW), colSno + 16, hasBags ? y + 46 : midY);
+      }
+
+      if (hasBags) {
+        ctx.fillStyle = accent;
+        ctx.font = `600 18px ${FONT_STACK}`;
+        const bagLabel = `Bags: ${it.bagWeightsKg!.map((w) => `${w}kg`).join(' + ')}`;
+        ctx.fillText(truncateText(ctx, bagLabel, maxItemW), colSno + 16, y + 96);
+      }
+
+      ctx.textAlign = 'right';
       ctx.fillStyle = TEXT_DARK;
       ctx.font = `700 25px ${FONT_STACK}`;
-      ctx.fillText(it.tamilName, padX + 100, y + 38);
-      ctx.fillStyle = TEXT_MUTED;
-      ctx.font = `500 21px ${FONT_STACK}`;
-      ctx.fillText(it.productName, padX + 100, y + 68);
-    } else {
-      ctx.fillStyle = TEXT_DARK;
-      ctx.font = `700 26px ${FONT_STACK}`;
-      ctx.fillText(it.productName, padX + 100, y + 52);
+      ctx.fillText(bags > 0 ? String(bags) : '-', colBags - 16, midY);
+      ctx.fillText(formatQuantityFromMilli(qtyMilli), colKg - 16, midY);
+      ctx.fillText(formatINR(it.unitPricePaise), colRate - 16, midY);
+      ctx.fillStyle = accent;
+      ctx.font = `800 26px ${FONT_STACK}`;
+      ctx.fillText(formatINR(it.lineTotalPaise), width - padX - 20, midY);
+
+      y += rowH;
+    });
+
+    // Total Bags & Total Weight Summary Row
+    const totalsBarH = 60;
+    ctx.fillStyle = MAROON_LIGHT;
+    ctx.fillRect(padX, y, tableW, totalsBarH);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(padX, y, tableW, totalsBarH);
+
+    for (const vx of [colItem, colBags, colKg, colRate]) {
+      ctx.beginPath();
+      ctx.moveTo(vx, y);
+      ctx.lineTo(vx, y + totalsBarH);
+      ctx.stroke();
     }
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = TEXT_DARK;
-    ctx.font = `600 25px ${FONT_STACK}`;
-    ctx.fillText(formatQtyWithUnit(it), padX + 1060, y + 52);
-    ctx.fillText(formatINR(it.unitPricePaise), padX + 1340, y + 52);
-    ctx.fillStyle = NAVY;
-    ctx.font = `700 26px ${FONT_STACK}`;
-    ctx.fillText(formatINR(it.lineTotalPaise), width - padX - 24, y + 52);
+    ctx.fillStyle = accent;
+    ctx.font = `800 24px ${FONT_STACK}`;
+    ctx.fillText('TOTAL / மொத்தம்', colItem - 18, y + 38);
+    ctx.fillText(totalBags > 0 ? String(totalBags) : '-', colBags - 16, y + 38);
+    ctx.fillText(`${formatQuantityFromMilli(totalWeightMilli)} kg`, colKg - 16, y + 38);
+    ctx.fillText('-', colRate - 16, y + 38);
+    ctx.font = `800 26px ${FONT_STACK}`;
+    ctx.fillText(formatINR(data.invoiceTotalPaise), width - padX - 20, y + 38);
 
-    y += rowH;
-  });
+    y += totalsBarH;
 
-  // Outer table frame
-  ctx.strokeStyle = NAVY;
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(padX, tableTopY, tableW, y - tableTopY);
+    // Outer table frame
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(padX, tableTopY, tableW, y - tableTopY);
 
-  drawTraditionalFooter(ctx, data, Math.max(y + 40, height - 380), width, padX);
+    // Compact payment summary directly below table
+    drawArsGardenFooter(ctx, data, y + 24, width, padX);
+  }
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Failed to export PNG'))), 'image/png', 1.0);
   });
   const dataUrl = canvas.toDataURL('image/png', 1.0);
-  const safeBillNo = data.billNumber.replace(/[^A-Za-z0-9-_]/g, '_');
+  const filename = buildBillFilename({
+    customerName: data.customerName,
+    issuedAt: data.issuedAt,
+    invoiceNumber: data.billNumber,
+    partNumber: 1,
+    totalParts: 1,
+  });
 
   return [
     {
       partNumber: 1,
       totalParts: 1,
-      filename: `Bill-${safeBillNo}.png`,
+      filename,
       blob,
       dataUrl,
     },

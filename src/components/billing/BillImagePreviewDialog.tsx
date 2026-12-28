@@ -9,11 +9,13 @@ import {
   CheckCircle2,
   PlusCircle,
   FileText,
-  ChevronLeft,
-  ChevronRight,
   Loader2,
-  LayoutList,
   HardDrive,
+  Copy,
+  Eye,
+  ZoomIn,
+  ZoomOut,
+  AlertTriangle,
 } from 'lucide-react';
 import { GlassButton, GlassDialog } from '@/components/glass';
 import {
@@ -26,8 +28,12 @@ import {
   saveBlobToLocalFolder,
   type LocalRecordCategory,
 } from '@/lib/billing/local-storage';
+import { maskPhoneNumber } from '@/lib/billing/filename';
+import { formatINR } from '@/lib/financial/money';
 import { buildInvoiceWhatsAppText, buildWaMeUrl, shareImagesViaWebShare } from '@/lib/whatsapp/provider';
 import type { BillLayout } from '@/types/database';
+
+type LocalSaveStatus = 'idle' | 'saving' | 'saved' | 'permission_required' | 'error';
 
 export function BillImagePreviewDialog({
   open,
@@ -46,20 +52,16 @@ export function BillImagePreviewDialog({
 }) {
   const defaultLayout: BillLayout =
     billData?.billType === 'function' ? 'full_catalogue' : billData?.layout ?? 'compact';
-  const [layoutOverride, setLayoutOverride] = React.useState<BillLayout | null>(null);
-  const layout: BillLayout = layoutOverride ?? defaultLayout;
   const [parts, setParts] = React.useState<GeneratedBillImagePart[]>([]);
-  const [activeIdx, setActiveIdx] = React.useState(0);
   const [generating, setGenerating] = React.useState(false);
+  const [showFullPreview, setShowFullPreview] = React.useState(false);
+  const [zoomed, setZoomed] = React.useState(false);
+  const [copying, setCopying] = React.useState(false);
   const [localSaveState, setLocalSaveState] = React.useState<{
-    status: 'idle' | 'saved' | 'error';
+    status: LocalSaveStatus;
     message?: string;
   }>({ status: 'idle' });
   const autoSavedRef = React.useRef<string | null>(null);
-
-  const setLayout = React.useCallback((next: BillLayout) => {
-    setLayoutOverride(next);
-  }, []);
 
   const savePartsLocally = React.useCallback(
     async (
@@ -67,6 +69,7 @@ export function BillImagePreviewDialog({
       data: BillImageData,
       requestPermissionIfNeeded: boolean
     ) => {
+      setLocalSaveState({ status: 'saving', message: 'Saving bill image...' });
       const category: LocalRecordCategory =
         data.billType === 'function' ? 'Function Bills' : 'Onion Bills';
       let lastPath = '';
@@ -79,18 +82,26 @@ export function BillImagePreviewDialog({
           requestPermissionIfNeeded,
         });
         if (!res.ok) {
-          setLocalSaveState({
-            status: 'error',
-            message: res.error ?? 'Could not save to local folder. Use Save Image below.',
-          });
-          return;
+          if (res.skippedReason === 'permission_denied') {
+            setLocalSaveState({
+              status: 'permission_required',
+              message: 'Folder permission required',
+            });
+          } else {
+            setLocalSaveState({
+              status: 'error',
+              message: res.error ?? 'Local save failed — Retry',
+            });
+          }
+          return false;
         }
         lastPath = res.savedPath ?? part.filename;
       }
       setLocalSaveState({
         status: 'saved',
-        message: `Saved locally to ${lastPath}`,
+        message: `Saved to local folder (${lastPath})`,
       });
+      return true;
     },
     []
   );
@@ -100,14 +111,15 @@ export function BillImagePreviewDialog({
     let cancelled = false;
     const run = async () => {
       setGenerating(true);
-      setActiveIdx(0);
+      setShowFullPreview(false);
+      setZoomed(false);
       setLocalSaveState({ status: 'idle' });
       try {
-        const res = await generateBillPngImages({ ...billData, layout });
+        const res = await generateBillPngImages({ ...billData, layout: defaultLayout });
         if (cancelled) return;
         setParts(res);
-        // Auto-save to local folder once per unique posted bill number
-        const saveKey = `${billData.billNumber}-${layout}`;
+        // Auto-save to local folder once per unique posted invoice number
+        const saveKey = `${billData.billNumber}-${defaultLayout}`;
         if (billData.billNumber !== 'DRAFT' && autoSavedRef.current !== saveKey) {
           const autoSave = await getAutoSaveEnabled();
           if (autoSave && !cancelled) {
@@ -125,11 +137,11 @@ export function BillImagePreviewDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, billData, layout, savePartsLocally]);
+  }, [open, billData, defaultLayout, savePartsLocally]);
 
-  const activePart = parts[activeIdx] ?? null;
+  const activePart = parts[0] ?? null;
 
-  const handleSaveImages = () => {
+  const handleSaveImages = React.useCallback(() => {
     if (parts.length === 0) return;
     for (const part of parts) {
       const a = document.createElement('a');
@@ -137,14 +149,41 @@ export function BillImagePreviewDialog({
       a.download = part.filename;
       a.click();
     }
-    toast.success(
-      parts.length > 1
-        ? `Saved ${parts.length} PNG bill images.`
-        : `Saved ${parts[0].filename}`
-    );
-  };
+    toast.success(`Downloaded ${parts[0].filename}`);
+  }, [parts]);
 
-  const handleShareWhatsApp = async () => {
+  const tryCopyImageToClipboard = React.useCallback(async (blob: Blob): Promise<boolean> => {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard?.write ||
+      typeof ClipboardItem === 'undefined'
+    ) {
+      return false;
+    }
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const handleCopyImage = React.useCallback(async () => {
+    if (!activePart) return;
+    setCopying(true);
+    try {
+      const copied = await tryCopyImageToClipboard(activePart.blob);
+      if (copied) {
+        toast.success('Bill image copied! Press Ctrl+V inside WhatsApp to paste it.');
+      } else {
+        toast.info('Clipboard image copy is not supported here. Use Save Image (PNG).');
+      }
+    } finally {
+      setCopying(false);
+    }
+  }, [activePart, tryCopyImageToClipboard]);
+
+  const handleShareWhatsApp = React.useCallback(async () => {
     if (!billData || parts.length === 0) return;
 
     const text = buildInvoiceWhatsAppText({
@@ -158,6 +197,7 @@ export function BillImagePreviewDialog({
       closingBalancePaise: billData.closingBalancePaise ?? 0,
     });
 
+    // Mobile native share sheet (does not claim recipient auto-selection)
     const result = await shareImagesViaWebShare({
       blobs: parts.map((p) => ({ blob: p.blob, filename: p.filename })),
       title: `Bill ${billData.billNumber}`,
@@ -165,22 +205,30 @@ export function BillImagePreviewDialog({
     });
 
     if (result === 'shared') {
-      toast.success('Share sheet opened with your PNG bill image.');
+      toast.success('Share sheet opened with your bill PNG. Choose the recipient in WhatsApp.');
       return;
     }
     if (result === 'cancelled') return;
 
-    // Desktop fallback: honestly download PNG + open WhatsApp chat
-    handleSaveImages();
-    toast.info('Image downloaded. Please attach the saved PNG inside WhatsApp to send it.', {
-      duration: 6000,
-    });
+    // Desktop workflow: copy image to clipboard if possible + download if not auto-saved
+    const copied = activePart ? await tryCopyImageToClipboard(activePart.blob) : false;
+    if (localSaveState.status !== 'saved') {
+      handleSaveImages();
+    }
+
+    toast.info(
+      copied
+        ? 'Image copied & ready! Paste (Ctrl+V) in the WhatsApp chat that just opened.'
+        : 'Bill PNG downloaded. Please attach the saved image manually inside WhatsApp.',
+      { duration: 6500 }
+    );
+
     if (billData.customerPhone) {
       window.open(buildWaMeUrl(billData.customerPhone, text), '_blank', 'noopener,noreferrer');
     } else {
       window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
     }
-  };
+  }, [billData, parts, activePart, localSaveState.status, tryCopyImageToClipboard, handleSaveImages]);
 
   const handlePrint = () => {
     if (parts.length === 0) return;
@@ -201,185 +249,223 @@ export function BillImagePreviewDialog({
     win.document.close();
   };
 
+  // Keyboard shortcuts while completion dialog is open: F9 (WhatsApp), Ctrl+Enter (New Bill)
+  React.useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F9') {
+        e.preventDefault();
+        if (!generating && parts.length > 0) void handleShareWhatsApp();
+      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        if (onCreateNew) onCreateNew();
+        else onOpenChange(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, generating, parts.length, handleShareWhatsApp, onCreateNew, onOpenChange]);
+
+  const totalPaise = billData?.invoiceTotalPaise ?? 0;
+  const receivedPaise = billData?.amountReceivedPaise ?? 0;
+  const closingPaise = billData?.closingBalancePaise ?? Math.max(0, totalPaise - receivedPaise);
+
   return (
     <GlassDialog
       open={open}
       onOpenChange={onOpenChange}
-      title={billData ? `Bill Ready — ${billData.billNumber}` : 'Bill Image Preview'}
-      description="High-quality PNG image ready to share directly on WhatsApp."
-      maxWidthClass="max-w-3xl"
+      title={billData?.billNumber === 'DRAFT' ? 'Offline Draft Saved' : 'Bill Saved Successfully'}
+      description={billData ? `${billData.billNumber} · ${billData.customerName}` : undefined}
+      maxWidthClass={showFullPreview ? 'max-w-4xl' : 'max-w-xl'}
     >
       <div className="space-y-4">
-        {/* Optional layout switcher only for non-function bills if catalogue provided */}
-        {billData?.billType !== 'function' && billData?.catalogueItems && billData.catalogueItems.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--glass-border)] p-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] px-1">
-              <LayoutList className="h-3.5 w-3.5" />
-              Bill Layout:
-            </span>
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                onClick={() => setLayout('compact')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                  layout === 'compact'
-                    ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)]'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--accent-tint)]'
-                }`}
-              >
-                Purchased Items Only
-              </button>
-              <button
-                type="button"
-                onClick={() => setLayout('full_catalogue')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                  layout === 'full_catalogue'
-                    ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)]'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--accent-tint)]'
-                }`}
-              >
-                Full Catalogue Format
-              </button>
+        {/* Compact Completion Summary (fits on screen with zero scrolling) */}
+        {billData && (
+          <div className="rounded-xl border border-[var(--accent-primary)]/25 bg-[var(--bg-canvas)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold text-sm">
+                <CheckCircle2 className="h-5 w-5" />
+                <span>{billData.billNumber}</span>
+              </div>
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                {billData.customerName} · {maskPhoneNumber(billData.customerPhone)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 text-center">
+              <div className="rounded-lg bg-[var(--bg-elevated)] border border-[var(--glass-border)] p-2.5">
+                <p className="text-[11px] text-[var(--text-secondary)]">Bill Total</p>
+                <p className="text-base font-bold text-[var(--text-primary)] tabular-nums">
+                  {formatINR(totalPaise)}
+                </p>
+              </div>
+              <div className="rounded-lg bg-[var(--bg-elevated)] border border-[var(--glass-border)] p-2.5">
+                <p className="text-[11px] text-emerald-700 dark:text-emerald-400">Received</p>
+                <p className="text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {formatINR(receivedPaise)}
+                </p>
+              </div>
+              <div className="rounded-lg bg-[var(--bg-elevated)] border border-[var(--glass-border)] p-2.5">
+                <p className="text-[11px] text-red-700 dark:text-red-400">Pending</p>
+                <p className="text-base font-bold text-red-700 dark:text-red-400 tabular-nums">
+                  {formatINR(Math.abs(closingPaise))}
+                  {closingPaise < 0 ? ' Adv' : ''}
+                </p>
+              </div>
+            </div>
+
+            {/* Honest Local Image Saving Status */}
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
+                localSaveState.status === 'saved'
+                  ? 'bg-[var(--status-success-bg)] text-[var(--status-success)]'
+                  : localSaveState.status === 'permission_required' || localSaveState.status === 'error'
+                    ? 'bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
+                    : 'bg-[var(--bg-elevated)] border border-[var(--glass-border)] text-[var(--text-secondary)]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                {generating || localSaveState.status === 'saving' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : localSaveState.status === 'permission_required' || localSaveState.status === 'error' ? (
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                ) : (
+                  <HardDrive className="h-3.5 w-3.5" />
+                )}
+                {generating
+                  ? 'Preparing bill PNG image...'
+                  : localSaveState.status === 'idle'
+                    ? activePart
+                      ? `Ready: ${activePart.filename}`
+                      : 'Preparing image...'
+                    : localSaveState.message}
+              </span>
+              {(localSaveState.status === 'permission_required' || localSaveState.status === 'error') &&
+                parts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void savePartsLocally(parts, billData, true)}
+                    className="font-bold underline cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                )}
             </div>
           </div>
         )}
 
-        {/* Preview Area */}
-        <div className="rounded-xl border border-[var(--glass-border)] bg-neutral-100 p-3 max-h-[55vh] overflow-auto flex flex-col items-center justify-center min-h-[240px]">
-          {generating ? (
-            <div className="flex flex-col items-center gap-2 py-12 text-[var(--text-secondary)]">
-              <Loader2 className="h-7 w-7 animate-spin text-[var(--accent-primary)]" />
-              <p className="text-sm font-medium">Creating crisp PNG bill image...</p>
+        {/* Optional Expandable Full Bill Preview (fit-to-screen with zoom) */}
+        {showFullPreview && activePart && (
+          <div className="space-y-2">
+            <div className="flex justify-end">
+              <GlassButton size="sm" variant="ghost" onClick={() => setZoomed((z) => !z)}>
+                {zoomed ? <ZoomOut className="h-4 w-4" /> : <ZoomIn className="h-4 w-4" />}
+                {zoomed ? 'Fit to Screen' : 'Zoom In'}
+              </GlassButton>
             </div>
-          ) : activePart ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={activePart.dataUrl}
-              alt={`Bill ${billData?.billNumber ?? ''} preview`}
-              className="max-w-full rounded-lg shadow-md bg-white"
-            />
-          ) : (
-            <p className="text-sm text-[var(--text-secondary)]">Unable to render preview.</p>
-          )}
-        </div>
-
-        {/* Multi-part Pagination */}
-        {parts.length > 1 && (
-          <div className="flex items-center justify-center gap-3 text-xs font-semibold">
-            <GlassButton
-              size="sm"
-              variant="outline"
-              disabled={activeIdx === 0}
-              onClick={() => setActiveIdx((i) => Math.max(0, i - 1))}
-            >
-              <ChevronLeft className="h-4 w-4" />
-              Prev Part
-            </GlassButton>
-            <span className="text-[var(--text-primary)]">
-              Image {activeIdx + 1} of {parts.length}
-            </span>
-            <GlassButton
-              size="sm"
-              variant="outline"
-              disabled={activeIdx === parts.length - 1}
-              onClick={() => setActiveIdx((i) => Math.min(parts.length - 1, i + 1))}
-            >
-              Next Part
-              <ChevronRight className="h-4 w-4" />
-            </GlassButton>
+            <div className="rounded-xl border border-[var(--glass-border)] bg-neutral-100 p-2 max-h-[52vh] overflow-auto flex justify-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={activePart.dataUrl}
+                alt={`Bill ${billData?.billNumber ?? ''} preview`}
+                className={zoomed ? 'max-w-none w-[1200px] bg-white rounded shadow' : 'max-h-[48vh] w-auto bg-white rounded shadow'}
+              />
+            </div>
           </div>
         )}
 
-        {/* Local Folder Save Status / Retry */}
-        {localSaveState.status !== 'idle' && (
-          <div
-            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs ${
-              localSaveState.status === 'saved'
-                ? 'bg-[var(--status-success-bg)] text-[var(--status-success)]'
-                : 'bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
-            }`}
-          >
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <HardDrive className="h-3.5 w-3.5 shrink-0" />
-              {localSaveState.message}
-            </span>
-            {localSaveState.status === 'error' && billData && parts.length > 0 && (
-              <button
-                type="button"
-                onClick={() => void savePartsLocally(parts, billData, true)}
-                className="font-bold underline cursor-pointer"
-              >
-                Retry Local Save
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Primary Action Row */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        {/* 3 Prominent Primary Actions */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <GlassButton
             size="lg"
-            className="w-full min-h-12 text-base font-semibold"
-            onClick={handleShareWhatsApp}
+            className="w-full min-h-12 font-bold"
+            onClick={() => void handleShareWhatsApp()}
             disabled={generating || parts.length === 0}
           >
-            <Share2 className="h-5 w-5" />
-            Share on WhatsApp
+            <Share2 className="h-4.5 w-4.5" />
+            <span>Share on WhatsApp</span>
+            <kbd className="hidden sm:inline ml-1 rounded bg-white/20 px-1.5 py-0.5 text-[10px]">F9</kbd>
           </GlassButton>
 
           <GlassButton
             size="lg"
             variant="outline"
-            className="w-full min-h-12 text-base font-semibold"
-            onClick={handleSaveImages}
-            disabled={generating || parts.length === 0}
+            className="w-full min-h-12 font-bold"
+            onClick={() => {
+              if (onCreateNew) onCreateNew();
+              else {
+                onOpenChange(false);
+                onDone?.();
+              }
+            }}
           >
-            <Download className="h-5 w-5" />
-            Save Image{parts.length > 1 ? `s (${parts.length})` : ' (PNG)'}
+            <PlusCircle className="h-4.5 w-4.5" />
+            <span>New Bill</span>
+          </GlassButton>
+
+          <GlassButton
+            size="lg"
+            variant="glass"
+            className="w-full min-h-12 font-semibold"
+            onClick={() => setShowFullPreview((v) => !v)}
+            disabled={generating || !activePart}
+          >
+            <Eye className="h-4.5 w-4.5" />
+            <span>{showFullPreview ? 'Hide Preview' : 'View Bill'}</span>
           </GlassButton>
         </div>
 
-        {/* Secondary Actions */}
+        {/* Secondary Actions Row */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--glass-border)]">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <GlassButton
+              size="sm"
+              variant="ghost"
+              loading={copying}
+              onClick={() => void handleCopyImage()}
+              disabled={generating || !activePart}
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Copy Image
+            </GlassButton>
+            <GlassButton
+              size="sm"
+              variant="ghost"
+              onClick={handleSaveImages}
+              disabled={generating || parts.length === 0}
+            >
+              <Download className="h-3.5 w-3.5" />
+              Save PNG
+            </GlassButton>
             <GlassButton
               size="sm"
               variant="ghost"
               onClick={handlePrint}
               disabled={generating || parts.length === 0}
             >
-              <Printer className="h-4 w-4" />
-              Print Bill
+              <Printer className="h-3.5 w-3.5" />
+              Print
             </GlassButton>
             {invoiceId && (
               <a href={`/api/pdf/invoice/${invoiceId}`} target="_blank" rel="noreferrer">
                 <GlassButton size="sm" variant="ghost">
-                  <FileText className="h-4 w-4" />
+                  <FileText className="h-3.5 w-3.5" />
                   Optional PDF
                 </GlassButton>
               </a>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {onCreateNew && (
-              <GlassButton size="sm" variant="glass" onClick={onCreateNew}>
-                <PlusCircle className="h-4 w-4" />
-                Create New Bill
-              </GlassButton>
-            )}
-            <GlassButton
-              size="sm"
-              variant="glass"
-              onClick={() => {
-                onOpenChange(false);
-                onDone?.();
-              }}
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              Done
-            </GlassButton>
-          </div>
+          <GlassButton
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              onOpenChange(false);
+              onDone?.();
+            }}
+          >
+            Close
+          </GlassButton>
         </div>
       </div>
     </GlassDialog>

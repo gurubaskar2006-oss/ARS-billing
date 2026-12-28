@@ -86,10 +86,13 @@ export const createInvoiceSchema = z.object({
     .array(
       z.object({
         productId: z.string().uuid(),
-        quantity: z.number().positive('Quantity must be greater than 0'),
+        quantity: z.number().positive('Weight/Quantity must be greater than 0'),
         quantityMilli: z.number().int().positive().optional(),
+        bagCount: z.number().int().positive().optional(),
+        bagWeightsKg: z.array(z.number().positive()).optional(),
+        pricingBasis: z.enum(['per_kg', 'per_unit']).optional(),
         unit: z.string().trim().min(1).max(30).optional(),
-        unitPricePaise: z.number().int().nonnegative(),
+        unitPricePaise: z.number().int().positive('Selling rate must be greater than ₹0'),
         savePreferredPrice: z.boolean().optional().default(false),
       })
     )

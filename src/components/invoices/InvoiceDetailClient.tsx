@@ -31,6 +31,10 @@ export function InvoiceDetailClient({
   businessName,
   businessAddress,
   businessPhone,
+  businessSecondaryPhone,
+  businessShopNumber,
+  businessDescription,
+  businessGpayNumber,
   businessGstin,
   businessFooter,
   invoice: initialInvoice,
@@ -43,6 +47,10 @@ export function InvoiceDetailClient({
   businessName: string;
   businessAddress?: string | null;
   businessPhone?: string | null;
+  businessSecondaryPhone?: string | null;
+  businessShopNumber?: string | null;
+  businessDescription?: string | null;
+  businessGpayNumber?: string | null;
   businessGstin?: string | null;
   businessFooter?: string | null;
   invoice: Invoice;
@@ -71,6 +79,10 @@ export function InvoiceDetailClient({
       businessName: invoice.business_name_snapshot || businessName,
       businessAddress: invoice.business_address_snapshot || businessAddress,
       businessPhone: invoice.business_phone_snapshot || businessPhone,
+      businessSecondaryPhone,
+      businessShopNumber,
+      businessDescription,
+      businessGpayNumber,
       businessGstin: invoice.business_gstin_snapshot || businessGstin,
       businessFooter,
       billNumber: invoice.invoice_number,
@@ -93,6 +105,9 @@ export function InvoiceDetailClient({
         unit: it.unit,
         unitPricePaise: it.unit_price_paise,
         lineTotalPaise: it.line_total_paise,
+        bagCount: it.bag_count ?? null,
+        bagWeightsKg: it.bag_weights_kg ?? null,
+        pricingBasis: it.pricing_basis === 'per_kg' ? 'per_kg' : 'per_unit',
       })),
       catalogueItems: billType === 'function' ? catalogueItems : undefined,
       subtotalPaise: invoice.subtotal_paise,
@@ -111,6 +126,10 @@ export function InvoiceDetailClient({
       businessName,
       businessAddress,
       businessPhone,
+      businessSecondaryPhone,
+      businessShopNumber,
+      businessDescription,
+      businessGpayNumber,
       businessGstin,
       businessFooter,
       invoice,
@@ -300,8 +319,17 @@ export function InvoiceDetailClient({
                     {item.product_name}
                   </p>
                   <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                    {qtyDisplay} {item.unit} × <CurrencyDisplay paise={item.unit_price_paise} />
+                    {item.pricing_basis === 'per_kg'
+                      ? `${item.bag_count ? `${item.bag_count} bag(s) · ` : ''}${qtyDisplay} kg × `
+                      : `${qtyDisplay} ${item.unit} × `}
+                    <CurrencyDisplay paise={item.unit_price_paise} />
+                    {item.pricing_basis === 'per_kg' ? '/kg' : ''}
                   </p>
+                  {item.bag_weights_kg && item.bag_weights_kg.length > 0 && (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Bags: {item.bag_weights_kg.map((w) => `${w}kg`).join(' + ')}
+                    </p>
+                  )}
                 </div>
                 <CurrencyDisplay paise={item.line_total_paise} className="text-base font-bold" />
               </div>

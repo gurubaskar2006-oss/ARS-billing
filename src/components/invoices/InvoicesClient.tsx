@@ -128,6 +128,11 @@ export function InvoicesClient({
             unit: it.unit,
             unitPricePaise: it.unitPricePaise,
             savePreferredPrice: Boolean(it.savePreferredPrice),
+            ...(typeof it.bagCount === 'number' && it.bagCount > 0 ? { bagCount: it.bagCount } : {}),
+            ...(Array.isArray(it.bagWeightsKg) && it.bagWeightsKg.length > 0
+              ? { bagWeightsKg: it.bagWeightsKg }
+              : {}),
+            ...(it.pricingBasis ? { pricingBasis: it.pricingBasis } : {}),
           })),
           amountReceivedPaise: draft.amountReceivedPaise,
           paymentMethod: draft.amountReceivedPaise > 0 ? draft.paymentMethod ?? 'cash' : null,

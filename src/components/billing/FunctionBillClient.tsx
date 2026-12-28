@@ -1309,17 +1309,20 @@ export function FunctionBillClient({
               value={extraForm.quantity}
               onChange={(e) => setExtraForm((f) => ({ ...f, quantity: e.target.value }))}
             />
-            <GlassSelect
-              label="Unit"
-              value={extraForm.unit}
-              onChange={(e) => setExtraForm((f) => ({ ...f, unit: e.target.value }))}
-            >
-              {BILLING_UNITS.map((u) => (
-                <option key={u} value={u}>
-                  {u}
-                </option>
-              ))}
-            </GlassSelect>
+            <div>
+              <GlassInput
+                label="Unit"
+                list="function-extra-units"
+                placeholder="Kg / Piece"
+                value={extraForm.unit}
+                onChange={(e) => setExtraForm((f) => ({ ...f, unit: e.target.value }))}
+              />
+              <datalist id="function-extra-units">
+                {BILLING_UNITS.map((u) => (
+                  <option key={u} value={u} />
+                ))}
+              </datalist>
+            </div>
             <GlassInput
               label="Rate (₹)"
               type="number"

@@ -1,6 +1,8 @@
 import { requireBusinessContext } from '@/lib/auth/context';
 import { createClient } from '@/lib/supabase/server';
 import { OnionBillClient } from '@/components/billing/OnionBillClient';
+import { filterAndOrderOnionProducts } from '@/lib/catalogue/onion-products';
+import { SHOP_BRANDING } from '@/config/branding';
 
 export default async function OnionBillingPage({
   searchParams,
@@ -11,7 +13,12 @@ export default async function OnionBillingPage({
   const ctx = await requireBusinessContext();
   const supabase = await createClient();
 
-  const [{ data: customers }, { data: products }, { data: preferredPrices }] = await Promise.all([
+  const [
+    { data: customers },
+    { data: products },
+    { data: preferredPrices },
+    { data: priceHistory },
+  ] = await Promise.all([
     supabase
       .from('customers')
       .select('*')
@@ -28,18 +35,33 @@ export default async function OnionBillingPage({
       .from('customer_product_prices')
       .select('*')
       .eq('business_id', ctx.businessId),
+    supabase
+      .from('product_price_history')
+      .select('product_id, changed_at')
+      .eq('business_id', ctx.businessId)
+      .order('changed_at', { ascending: false })
+      .limit(100),
   ]);
 
-  // Filter onion products (fallback to all products if category column isn't populated yet)
-  const onionProducts = (products ?? []).filter(
-    (p) => !p.category || p.category === 'onions' || p.billing_module === 'onion' || p.billing_module === 'both'
-  );
+  // Strict exact 3-variety Onion Billing filter (Small, Medium, Large Onion — never includes Garlic)
+  const onionProducts = filterAndOrderOnionProducts(products ?? []);
+
+  // Build latest price update timestamp per product
+  const lastUpdatedMap: Record<string, string> = {};
+  for (const h of priceHistory ?? []) {
+    if (!lastUpdatedMap[h.product_id]) {
+      lastUpdatedMap[h.product_id] = h.changed_at;
+    }
+  }
 
   let duplicateItems: Array<{
     productId: string;
     quantity: string;
     unit: string;
     unitPricePaise: number;
+    bagCount?: number | null;
+    bagWeightsKg?: number[] | null;
+    pricingBasis?: 'per_kg' | 'per_unit';
   }> = [];
   let duplicateCustomerId = customerId;
 
@@ -54,7 +76,7 @@ export default async function OnionBillingPage({
 
     const { data: invItems } = await supabase
       .from('invoice_items')
-      .select('product_id, quantity, quantity_milli, unit, unit_price_paise')
+      .select('product_id, quantity, quantity_milli, unit, unit_price_paise, bag_count, bag_weights_kg, pricing_basis')
       .eq('invoice_id', duplicate)
       .eq('business_id', ctx.businessId);
 
@@ -63,6 +85,9 @@ export default async function OnionBillingPage({
       quantity: it.quantity_milli ? String(it.quantity_milli / 1000) : String(it.quantity),
       unit: it.unit,
       unitPricePaise: it.unit_price_paise,
+      bagCount: it.bag_count ?? null,
+      bagWeightsKg: it.bag_weights_kg ?? null,
+      pricingBasis: it.pricing_basis === 'per_unit' ? 'per_unit' : 'per_kg',
     }));
   }
 
@@ -72,12 +97,17 @@ export default async function OnionBillingPage({
       businessName={ctx.business.name}
       businessAddress={ctx.business.address}
       businessPhone={ctx.business.contact_number}
+      businessSecondaryPhone={ctx.settings.secondary_contact || SHOP_BRANDING.secondaryContact}
+      businessShopNumber={ctx.settings.shop_number || SHOP_BRANDING.shopNumber}
+      businessDescription={ctx.settings.business_description || SHOP_BRANDING.shopSubtitle}
+      businessGpayNumber={ctx.settings.gpay_number || SHOP_BRANDING.gpayNumber}
       businessGstin={ctx.settings.gstin}
       businessFooter={ctx.settings.invoice_footer}
       timezone={ctx.settings.timezone}
       initialCustomers={customers ?? []}
-      products={onionProducts.length > 0 ? onionProducts : (products ?? [])}
+      products={onionProducts}
       preferredPrices={preferredPrices ?? []}
+      lastUpdatedMap={lastUpdatedMap}
       preselectedCustomerId={duplicateCustomerId}
       duplicateItems={duplicateItems}
       taxEnabled={ctx.settings.tax_enabled}

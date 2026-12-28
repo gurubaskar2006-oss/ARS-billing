@@ -188,7 +188,8 @@ export function PaymentDetailsPanel({
         {/* Payment Inputs */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <GlassInput
-            label={`${t('pay.received')} (₹)`}
+            id="payment-received-input"
+            label={`${t('pay.received')} (₹)  [F6]`}
             type="number"
             inputMode="decimal"
             min="0"

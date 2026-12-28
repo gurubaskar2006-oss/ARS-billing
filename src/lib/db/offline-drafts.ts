@@ -8,6 +8,9 @@ export interface OfflineDraftItem {
   unit?: string;
   quantity: number;
   quantityMilli?: number;
+  bagCount?: number;
+  bagWeightsKg?: string[];
+  pricingBasis?: 'per_kg' | 'per_unit';
   unitPricePaise: number;
   savePreferredPrice?: boolean;
 }

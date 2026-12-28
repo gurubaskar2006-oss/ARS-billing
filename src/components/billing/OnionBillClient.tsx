@@ -12,6 +12,12 @@ import {
   ArrowLeft,
   WifiOff,
   RotateCcw,
+  Phone,
+  IndianRupee,
+  CheckCircle2,
+  Scale,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   GlassButton,
@@ -26,11 +32,11 @@ import {
   calculateInvoicePreview,
   calculateLineTotalPaise,
   formatINR,
+  formatQuantityFromMilli,
   paiseToRupeesNumber,
   parseQuantityToMilli,
   rupeesToPaise,
 } from '@/lib/financial/money';
-import { formatPhoneForDisplay } from '@/lib/financial/phone';
 import { useOnlineStatus } from '@/components/layout/ConnectionBadge';
 import {
   clearActiveAutoDraft,
@@ -40,36 +46,55 @@ import {
 } from '@/lib/db/offline-drafts';
 import { BillImagePreviewDialog } from './BillImagePreviewDialog';
 import { PaymentDetailsPanel, computePaymentSummary } from './PaymentDetailsPanel';
+import { useLanguage } from '@/components/providers/LanguageProvider';
+import { maskPhoneNumber } from '@/lib/billing/filename';
+import { DailyPricesDialog } from './DailyPricesDialog';
 import {
-  useLanguage,
-  getOnionTamilReference,
-  getUnitTamilReference,
-} from '@/components/providers/LanguageProvider';
+  QUICK_BAG_WEIGHTS_KG,
+  getTodayIstDateKey,
+  isSuspiciousLegacySackRate,
+  matchCanonicalOnionProduct,
+  resolveEffectiveRate,
+  sumBagWeightsMilli,
+} from '@/lib/catalogue/onion-products';
+import { SHOP_BRANDING } from '@/config/branding';
 import type { BillImageData } from '@/lib/billing/bill-image';
 import type { Customer, CustomerProductPrice, PaymentMethod, Product } from '@/types/database';
 
 interface OnionRow {
   rowId: string;
   productId: string;
-  unit: string;
-  quantity: string;
+  bags: string;
+  weightKg: string;
   rateRupees: string;
   savePreferredPrice: boolean;
+  // Optional individual bag weights mode
+  splitMode: boolean;
+  bagWeights: string[];
 }
 
-const ONION_UNITS = ['Sack', 'Kg', '50 Kg Sack', '25 Kg Sack', '40 Kg Sack', 'Bag'];
+function sanitizeDecimal(raw: string): string {
+  const cleaned = raw.replace(/[^0-9.]/g, '');
+  const parts = cleaned.split('.');
+  return parts.length <= 2 ? cleaned : `${parts[0]}.${parts.slice(1).join('')}`;
+}
 
 export function OnionBillClient({
   businessId,
   businessName,
   businessAddress,
   businessPhone,
+  businessSecondaryPhone,
   businessGstin,
   businessFooter,
+  businessShopNumber,
+  businessDescription,
+  businessGpayNumber,
   timezone,
   initialCustomers,
-  products,
+  products: initialProducts,
   preferredPrices,
+  lastUpdatedMap: initialLastUpdatedMap = {},
   preselectedCustomerId,
   duplicateItems = [],
   taxEnabled,
@@ -79,12 +104,17 @@ export function OnionBillClient({
   businessName: string;
   businessAddress?: string | null;
   businessPhone?: string | null;
+  businessSecondaryPhone?: string | null;
   businessGstin?: string | null;
   businessFooter?: string | null;
+  businessShopNumber?: string | null;
+  businessDescription?: string | null;
+  businessGpayNumber?: string | null;
   timezone: string;
   initialCustomers: Customer[];
   products: Product[];
   preferredPrices: CustomerProductPrice[];
+  lastUpdatedMap?: Record<string, string>;
   preselectedCustomerId?: string;
   duplicateItems?: Array<{
     productId: string;
@@ -97,6 +127,35 @@ export function OnionBillClient({
 }) {
   const isOnline = useOnlineStatus();
   const { t } = useLanguage();
+  const [products, setProducts] = React.useState<Product[]>(initialProducts);
+  const [lastUpdatedMap, setLastUpdatedMap] = React.useState<Record<string, string>>(initialLastUpdatedMap);
+  const [dailyPricesOpen, setDailyPricesOpen] = React.useState(false);
+
+  // Daily price confirmation persisted per Asia/Kolkata business day
+  const confirmStorageKey = `tradeflow-daily-prices-confirmed-${businessId}`;
+  const todayIstKey = React.useMemo(() => getTodayIstDateKey(), []);
+  const confirmedDateKey = React.useSyncExternalStore(
+    (cb) => {
+      if (typeof window === 'undefined') return () => {};
+      window.addEventListener('tradeflow-price-confirm', cb);
+      window.addEventListener('storage', cb);
+      return () => {
+        window.removeEventListener('tradeflow-price-confirm', cb);
+        window.removeEventListener('storage', cb);
+      };
+    },
+    () => (typeof window !== 'undefined' ? window.localStorage.getItem(confirmStorageKey) : todayIstKey),
+    () => todayIstKey
+  );
+  const needsDailyConfirmation = confirmedDateKey !== todayIstKey;
+
+  const confirmTodayRates = React.useCallback(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(confirmStorageKey, todayIstKey);
+    window.dispatchEvent(new Event('tradeflow-price-confirm'));
+    toast.success("Today's per-kg onion rates confirmed.");
+  }, [confirmStorageKey, todayIstKey]);
+
   const [customers, setCustomers] = React.useState<Customer[]>(initialCustomers);
   const [customerSearch, setCustomerSearch] = React.useState('');
   const [selectedCustomer, setSelectedCustomer] = React.useState<Customer | null>(() =>
@@ -106,44 +165,75 @@ export function OnionBillClient({
   );
   const [showCustomerList, setShowCustomerList] = React.useState(false);
 
-  // Quick Add / One-Time Customer Dialog
+  const customerSearchRef = React.useRef<HTMLInputElement | null>(null);
+  const quickCardRef = React.useRef<HTMLButtonElement | null>(null);
+  const weightRefs = React.useRef<Record<string, HTMLInputElement | null>>({});
+
+  // Quick Add / Edit Phone dialogs
   const [quickAddOpen, setQuickAddOpen] = React.useState(false);
   const [quickCreating, setQuickCreating] = React.useState(false);
   const [quickCust, setQuickCust] = React.useState({ name: '', shopName: '', mobile: '' });
+  const [editPhoneOpen, setEditPhoneOpen] = React.useState(false);
+  const [editPhoneValue, setEditPhoneValue] = React.useState('');
+  const [savingPhone, setSavingPhone] = React.useState(false);
+
+  const getProductPerKgRate = React.useCallback(
+    (prod?: Product, custId?: string): number => {
+      if (!prod) return 0;
+      const pref = custId
+        ? preferredPrices.find((pp) => pp.customer_id === custId && pp.product_id === prod.id)
+        : undefined;
+      const safeStandard = isSuspiciousLegacySackRate(
+        prod.current_price_paise,
+        prod.unit,
+        prod.pricing_basis
+      )
+        ? 0
+        : prod.current_price_paise;
+      const safePref =
+        pref && !isSuspiciousLegacySackRate(pref.preferred_price_paise, prod.unit, prod.pricing_basis)
+          ? pref.preferred_price_paise
+          : null;
+      return resolveEffectiveRate({
+        customerPreferredPaise: safePref,
+        standardPricePaise: safeStandard,
+      }).ratePaise;
+    },
+    [preferredPrices]
+  );
 
   const makeRow = React.useCallback(
-    (product?: Product, custId?: string): OnionRow => {
+    (product?: Product, custId?: string, initialRowId?: string): OnionRow => {
       const target = product ?? products[0];
-      const pref =
-        target && custId
-          ? preferredPrices.find((pp) => pp.customer_id === custId && pp.product_id === target.id)
-          : undefined;
+      const ratePaise = getProductPerKgRate(target, custId);
       return {
-        rowId: crypto.randomUUID(),
+        rowId: initialRowId ?? crypto.randomUUID(),
         productId: target?.id ?? '',
-        unit: target?.unit ?? 'Sack',
-        quantity: '',
-        rateRupees: target
-          ? String(paiseToRupeesNumber(pref ? pref.preferred_price_paise : target.current_price_paise))
-          : '',
+        bags: '1',
+        weightKg: '',
+        rateRupees: ratePaise > 0 ? String(paiseToRupeesNumber(ratePaise)) : '',
         savePreferredPrice: false,
+        splitMode: false,
+        bagWeights: [''],
       };
     },
-    [products, preferredPrices]
+    [products, getProductPerKgRate]
   );
 
   const [rows, setRows] = React.useState<OnionRow[]>(() => {
     if (duplicateItems.length > 0) {
-      return duplicateItems.map((it) => ({
-        rowId: crypto.randomUUID(),
+      return duplicateItems.map((it, idx) => ({
+        rowId: `dup-${idx}`,
         productId: it.productId,
-        unit: it.unit,
-        quantity: it.quantity,
+        bags: '1',
+        weightKg: it.quantity,
         rateRupees: String(paiseToRupeesNumber(it.unitPricePaise)),
         savePreferredPrice: false,
+        splitMode: false,
+        bagWeights: [''],
       }));
     }
-    return [makeRow(products[0], preselectedCustomerId)];
+    return [makeRow(initialProducts[0], preselectedCustomerId, 'row-init-0')];
   });
 
   const [amountReceivedRupees, setAmountReceivedRupees] = React.useState('');
@@ -153,12 +243,11 @@ export function OnionBillClient({
   const [idempotencyKey, setIdempotencyKey] = React.useState(() => crypto.randomUUID());
   const [draftRestored, setDraftRestored] = React.useState(false);
 
-  // Image Preview Dialog
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const [previewData, setPreviewData] = React.useState<BillImageData | null>(null);
   const [createdInvoiceId, setCreatedInvoiceId] = React.useState<string | null>(null);
 
-  // Restore isolated onion auto-draft on mount (unless duplicating a bill)
+  // Restore isolated onion auto-draft on mount
   React.useEffect(() => {
     if (duplicateItems.length > 0) return;
     getActiveAutoDraft(businessId, 'onion')
@@ -167,13 +256,15 @@ export function OnionBillClient({
         const foundCust = initialCustomers.find((c) => c.id === draft.customerId) ?? null;
         if (foundCust) setSelectedCustomer(foundCust);
         setRows(
-          draft.items.map((it) => ({
-            rowId: crypto.randomUUID(),
+          draft.items.map((it, idx) => ({
+            rowId: `draft-${idx}-${it.productId.slice(0, 6)}`,
             productId: it.productId,
-            unit: it.unit || 'Sack',
-            quantity: String(it.quantityMilli ? it.quantityMilli / 1000 : it.quantity),
-            rateRupees: String(paiseToRupeesNumber(it.unitPricePaise)),
+            bags: String(it.bagCount ?? 1),
+            weightKg: String(it.quantityMilli ? it.quantityMilli / 1000 : it.quantity),
+            rateRupees: it.unitPricePaise > 0 ? String(paiseToRupeesNumber(it.unitPricePaise)) : '',
             savePreferredPrice: Boolean(it.savePreferredPrice),
+            splitMode: Boolean(it.bagWeightsKg && it.bagWeightsKg.length > 0),
+            bagWeights: it.bagWeightsKg?.length ? it.bagWeightsKg : [''],
           }))
         );
         if (draft.notes) setNotes(draft.notes);
@@ -186,37 +277,55 @@ export function OnionBillClient({
       .catch(() => {});
   }, [businessId, duplicateItems.length, initialCustomers]);
 
-  // Auto-save isolated onion draft whenever rows/customer change
+  const computedRows = React.useMemo(() => {
+    return rows.map((r) => {
+      const prod = products.find((p) => p.id === r.productId);
+      let weightMilli = 0;
+      let bagCount = parseInt(r.bags || '0', 10);
+      let validBagWeights: number[] | undefined;
+
+      if (r.splitMode) {
+        const summed = sumBagWeightsMilli(r.bagWeights);
+        weightMilli = summed.totalWeightMilli;
+        bagCount = summed.totalBags;
+        validBagWeights = summed.validWeights;
+      } else {
+        weightMilli = parseQuantityToMilli(r.weightKg);
+        if (!Number.isFinite(bagCount) || bagCount < 0) bagCount = 0;
+      }
+
+      let unitPricePaise = 0;
+      try {
+        unitPricePaise = r.rateRupees.trim() ? rupeesToPaise(r.rateRupees) : 0;
+      } catch {
+        unitPricePaise = 0;
+      }
+
+      // CRITICAL: Line Amount = Total Actual Weight (Kg) × Rate per Kg (NEVER × bags!)
+      const lineTotalPaise = calculateLineTotalPaise(weightMilli, unitPricePaise);
+      return {
+        row: r,
+        prod,
+        bagCount,
+        weightMilli,
+        validBagWeights,
+        unitPricePaise,
+        lineTotalPaise,
+      };
+    });
+  }, [rows, products]);
+
+  const activeItems = computedRows.filter((c) => c.prod && c.weightMilli > 0);
+  const totalBagsAll = activeItems.reduce((sum, c) => sum + c.bagCount, 0);
+  const totalWeightMilliAll = activeItems.reduce((sum, c) => sum + c.weightMilli, 0);
+
+  // Auto-save isolated onion draft
   React.useEffect(() => {
-    const validItems = rows
-      .filter((r) => r.productId && parseQuantityToMilli(r.quantity) > 0)
-      .map((r) => {
-        const prod = products.find((p) => p.id === r.productId);
-        let ratePaise = 0;
-        try {
-          ratePaise = rupeesToPaise(r.rateRupees || '0');
-        } catch {
-          ratePaise = 0;
-        }
-        const qm = parseQuantityToMilli(r.quantity);
-        return {
-          productId: r.productId,
-          productName: prod?.name ?? 'Onion',
-          tamilName: prod?.tamil_name ?? null,
-          unit: r.unit,
-          quantity: Math.max(1, Math.round(qm / 1000)),
-          quantityMilli: qm,
-          unitPricePaise: ratePaise,
-          savePreferredPrice: r.savePreferredPrice,
-        };
-      });
-
-    if (validItems.length === 0) return;
-
+    if (activeItems.length === 0) return;
     const timer = setTimeout(() => {
       let receivedPaise = 0;
       try {
-        receivedPaise = rupeesToPaise(amountReceivedRupees || '0');
+        receivedPaise = amountReceivedRupees.trim() ? Math.max(0, rupeesToPaise(amountReceivedRupees)) : 0;
       } catch {
         receivedPaise = 0;
       }
@@ -225,16 +334,27 @@ export function OnionBillClient({
         customerId: selectedCustomer?.id ?? '',
         customerName: selectedCustomer?.name ?? '',
         customerPhone: selectedCustomer?.mobile ?? '',
-        items: validItems,
+        items: activeItems.map((c) => ({
+          productId: c.prod!.id,
+          productName: c.prod!.name,
+          tamilName: c.prod!.tamil_name ?? matchCanonicalOnionProduct(c.prod!)?.tamilName ?? null,
+          unit: 'Kg',
+          quantity: Math.max(1, Math.round(c.weightMilli / 1000)),
+          quantityMilli: c.weightMilli,
+          bagCount: c.bagCount > 0 ? c.bagCount : 1,
+          bagWeightsKg: c.row.splitMode ? c.row.bagWeights.filter((w) => w.trim()) : undefined,
+          pricingBasis: 'per_kg',
+          unitPricePaise: c.unitPricePaise,
+          savePreferredPrice: c.row.savePreferredPrice,
+        })),
         amountReceivedPaise: receivedPaise,
         paymentMethod,
         discountPaise: 0,
         notes,
       }).catch(() => {});
     }, 600);
-
     return () => clearTimeout(timer);
-  }, [rows, selectedCustomer, amountReceivedRupees, paymentMethod, notes, businessId, idempotencyKey, products]);
+  }, [activeItems, selectedCustomer, amountReceivedRupees, paymentMethod, notes, businessId, idempotencyKey]);
 
   const filteredCustomers = React.useMemo(() => {
     const q = customerSearch.trim().toLowerCase();
@@ -253,97 +373,55 @@ export function OnionBillClient({
     setSelectedCustomer(customer);
     setShowCustomerList(false);
     setCustomerSearch('');
-    // Suggest preferred prices without blocking manual edits
     setRows((prev) =>
       prev.map((row) => {
-        const pref = preferredPrices.find(
-          (pp) => pp.customer_id === customer.id && pp.product_id === row.productId
-        );
-        if (pref && !row.quantity) {
-          return { ...row, rateRupees: String(paiseToRupeesNumber(pref.preferred_price_paise)) };
-        }
-        return row;
+        if (row.weightKg.trim()) return row;
+        const prod = products.find((p) => p.id === row.productId);
+        const ratePaise = getProductPerKgRate(prod, customer.id);
+        return {
+          ...row,
+          rateRupees: ratePaise > 0 ? String(paiseToRupeesNumber(ratePaise)) : '',
+        };
       })
     );
   };
 
+  const handleQuickSelectProduct = React.useCallback(
+    (prod: Product) => {
+      const newRow = makeRow(prod, selectedCustomer?.id);
+      const isStarterEmpty = rows.length === 1 && !rows[0].weightKg.trim() && (!rows[0].splitMode || rows[0].bagWeights.every((w) => !w.trim()));
+      if (isStarterEmpty) {
+        setRows([newRow]);
+      } else {
+        setRows((prev) => [...prev, newRow]);
+      }
+      setTimeout(() => {
+        weightRefs.current[newRow.rowId]?.focus();
+        weightRefs.current[newRow.rowId]?.select();
+      }, 30);
+    },
+    [rows, makeRow, selectedCustomer?.id]
+  );
+
   const handleProductChange = (rowId: string, productId: string) => {
     const prod = products.find((p) => p.id === productId);
-    const pref = selectedCustomer
-      ? preferredPrices.find(
-          (pp) => pp.customer_id === selectedCustomer.id && pp.product_id === productId
-        )
-      : undefined;
+    const ratePaise = getProductPerKgRate(prod, selectedCustomer?.id);
     setRows((prev) =>
       prev.map((r) =>
         r.rowId === rowId
           ? {
               ...r,
               productId,
-              unit: prod?.unit ?? r.unit,
-              rateRupees: prod
-                ? String(paiseToRupeesNumber(pref ? pref.preferred_price_paise : prod.current_price_paise))
-                : r.rateRupees,
+              rateRupees: ratePaise > 0 ? String(paiseToRupeesNumber(ratePaise)) : '',
             }
           : r
       )
     );
   };
 
-  const handleQuickAddCustomer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!quickCust.name.trim()) {
-      toast.error('Please enter a customer name');
-      return;
-    }
-    setQuickCreating(true);
-    try {
-      const res = await fetch('/api/customers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: quickCust.name.trim(),
-          shopName: quickCust.shopName.trim(),
-          mobile: quickCust.mobile.trim(),
-          forceConfirm: true,
-        }),
-      });
-      const data = (await res.json()) as { customer?: Customer; error?: string };
-      if (!res.ok || !data.customer) {
-        toast.error(data.error ?? 'Could not add customer');
-        return;
-      }
-      setCustomers((prev) => [data.customer!, ...prev]);
-      handleSelectCustomer(data.customer);
-      setQuickCust({ name: '', shopName: '', mobile: '' });
-      setQuickAddOpen(false);
-      toast.success(`Added ${data.customer.name}`);
-    } catch {
-      toast.error('Network error while adding customer');
-    } finally {
-      setQuickCreating(false);
-    }
-  };
-
-  const computedRows = React.useMemo(() => {
-    return rows.map((r) => {
-      const prod = products.find((p) => p.id === r.productId);
-      const qtyMilli = parseQuantityToMilli(r.quantity);
-      let unitPricePaise = 0;
-      try {
-        unitPricePaise = rupeesToPaise(r.rateRupees || '0');
-      } catch {
-        unitPricePaise = 0;
-      }
-      const lineTotalPaise = calculateLineTotalPaise(qtyMilli, unitPricePaise);
-      return { row: r, prod, qtyMilli, unitPricePaise, lineTotalPaise };
-    });
-  }, [rows, products]);
-
-  const activeItems = computedRows.filter((c) => c.prod && c.qtyMilli > 0);
   const amountReceivedPaise = (() => {
     try {
-      return Math.max(0, rupeesToPaise(amountReceivedRupees || '0'));
+      return amountReceivedRupees.trim() ? Math.max(0, rupeesToPaise(amountReceivedRupees)) : 0;
     } catch {
       return 0;
     }
@@ -351,8 +429,8 @@ export function OnionBillClient({
 
   const preview = calculateInvoicePreview({
     items: activeItems.map((c) => ({
-      quantity: Math.max(1, Math.round(c.qtyMilli / 1000)),
-      quantityMilli: c.qtyMilli,
+      quantity: Math.max(1, Math.round(c.weightMilli / 1000)),
+      quantityMilli: c.weightMilli,
       unitPricePaise: c.unitPricePaise,
     })),
     previousBalancePaise: selectedCustomer?.current_balance_paise ?? 0,
@@ -381,8 +459,18 @@ export function OnionBillClient({
       return;
     }
     if (activeItems.length === 0) {
-      toast.error('Please enter quantity for at least one onion item.');
+      toast.error('Please enter actual weight (kg) for at least one onion item.');
       return;
+    }
+    for (const item of activeItems) {
+      if (item.bagCount <= 0) {
+        toast.error(`Enter a valid number of bags (> 0) for "${item.prod?.name}".`);
+        return;
+      }
+      if (item.unitPricePaise <= 0) {
+        toast.error(`Enter a valid ₹/kg rate (> ₹0) for "${item.prod?.name}".`);
+        return;
+      }
     }
     if (paymentSummary.isOverpaid) {
       toast.error('Amount received cannot exceed the Grand Total. Please correct it.');
@@ -391,9 +479,13 @@ export function OnionBillClient({
     if (submitting) return;
 
     const billImagePayload: BillImageData = {
-      businessName,
-      businessAddress,
-      businessPhone,
+      businessName: businessName || SHOP_BRANDING.shopName,
+      businessAddress: businessAddress || SHOP_BRANDING.shopAddress,
+      businessPhone: businessPhone || SHOP_BRANDING.contactNumber,
+      businessSecondaryPhone: businessSecondaryPhone || SHOP_BRANDING.secondaryContact,
+      businessShopNumber: businessShopNumber || SHOP_BRANDING.shopNumber,
+      businessDescription: businessDescription || SHOP_BRANDING.shopSubtitle,
+      businessGpayNumber: businessGpayNumber || SHOP_BRANDING.gpayNumber,
       businessGstin,
       businessFooter,
       billNumber: 'DRAFT',
@@ -403,16 +495,22 @@ export function OnionBillClient({
       customerName: selectedCustomer.name,
       customerPhone: selectedCustomer.whatsapp_number || selectedCustomer.mobile || null,
       notes: notes || null,
-      items: activeItems.map((c) => ({
-        productName: c.prod!.name,
-        tamilName: c.prod!.tamil_name ?? null,
-        category: c.prod!.category,
-        quantity: Math.max(1, Math.round(c.qtyMilli / 1000)),
-        quantityMilli: c.qtyMilli,
-        unit: c.row.unit,
-        unitPricePaise: c.unitPricePaise,
-        lineTotalPaise: c.lineTotalPaise,
-      })),
+      items: activeItems.map((c) => {
+        const canon = matchCanonicalOnionProduct(c.prod!);
+        return {
+          productName: canon?.displayName ?? c.prod!.name,
+          tamilName: c.prod!.tamil_name || canon?.tamilName || null,
+          category: c.prod!.category,
+          quantity: Math.max(1, Math.round(c.weightMilli / 1000)),
+          quantityMilli: c.weightMilli,
+          bagCount: c.bagCount,
+          bagWeightsKg: c.validBagWeights,
+          pricingBasis: 'per_kg',
+          unit: 'Kg',
+          unitPricePaise: c.unitPricePaise,
+          lineTotalPaise: c.lineTotalPaise,
+        };
+      }),
       subtotalPaise: preview.subtotalPaise,
       taxPaise: preview.taxPaise,
       discountPaise: 0,
@@ -422,9 +520,7 @@ export function OnionBillClient({
       amountReceivedPaise: preview.amountReceivedPaise,
       closingBalancePaise: preview.closingBalancePaise,
       paymentMethod: amountReceivedPaise > 0 ? paymentMethod : null,
-      showBalanceSummary: Boolean(
-        preview.previousBalancePaise !== 0 || preview.amountReceivedPaise > 0
-      ),
+      showBalanceSummary: true,
       layout: 'compact',
     };
 
@@ -441,9 +537,12 @@ export function OnionBillClient({
           productId: c.prod!.id,
           productName: c.prod!.name,
           tamilName: c.prod!.tamil_name ?? null,
-          unit: c.row.unit,
-          quantity: Math.max(1, Math.round(c.qtyMilli / 1000)),
-          quantityMilli: c.qtyMilli,
+          unit: 'Kg',
+          quantity: Math.max(1, Math.round(c.weightMilli / 1000)),
+          quantityMilli: c.weightMilli,
+          bagCount: c.bagCount,
+          bagWeightsKg: c.row.splitMode ? c.row.bagWeights.filter((w) => w.trim()) : undefined,
+          pricingBasis: 'per_kg',
           unitPricePaise: c.unitPricePaise,
           savePreferredPrice: c.row.savePreferredPrice,
         })),
@@ -452,7 +551,7 @@ export function OnionBillClient({
         discountPaise: 0,
         notes,
       });
-      toast.warning('Saved offline draft (no internet). You can still preview & share the image.');
+      toast.warning('Saved offline draft. You can preview & share the ARS Garden bill PNG.');
       setPreviewData(billImagePayload);
       setCreatedInvoiceId(null);
       setPreviewOpen(true);
@@ -470,9 +569,12 @@ export function OnionBillClient({
           billType: 'onion',
           items: activeItems.map((c) => ({
             productId: c.prod!.id,
-            quantity: Math.max(1, Math.round(c.qtyMilli / 1000)),
-            quantityMilli: c.qtyMilli,
-            unit: c.row.unit,
+            quantity: Math.max(1, Math.round(c.weightMilli / 1000)),
+            quantityMilli: c.weightMilli,
+            bagCount: c.bagCount,
+            bagWeightsKg: c.validBagWeights,
+            pricingBasis: 'per_kg',
+            unit: 'Kg',
             unitPricePaise: c.unitPricePaise,
             savePreferredPrice: c.row.savePreferredPrice,
           })),
@@ -519,6 +621,102 @@ export function OnionBillClient({
     }
   };
 
+  const handleQuickAddCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickCust.name.trim()) {
+      toast.error('Please enter a customer name');
+      return;
+    }
+    setQuickCreating(true);
+    try {
+      const res = await fetch('/api/customers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: quickCust.name.trim(),
+          shopName: quickCust.shopName.trim(),
+          mobile: quickCust.mobile.trim(),
+          forceConfirm: true,
+        }),
+      });
+      const data = (await res.json()) as { customer?: Customer; error?: string };
+      if (!res.ok || !data.customer) {
+        toast.error(data.error ?? 'Could not add customer');
+        return;
+      }
+      setCustomers((prev) => [data.customer!, ...prev]);
+      handleSelectCustomer(data.customer);
+      setQuickCust({ name: '', shopName: '', mobile: '' });
+      setQuickAddOpen(false);
+      toast.success(`Added ${data.customer.name}`);
+    } catch {
+      toast.error('Network error while adding customer');
+    } finally {
+      setQuickCreating(false);
+    }
+  };
+
+  const handleSaveCustomerPhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCustomer) return;
+    setSavingPhone(true);
+    try {
+      const res = await fetch(`/api/customers/${selectedCustomer.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: selectedCustomer.name,
+          shopName: selectedCustomer.shop_name ?? '',
+          mobile: editPhoneValue.trim(),
+          whatsappNumber: editPhoneValue.trim(),
+          address: selectedCustomer.address ?? '',
+          notes: selectedCustomer.notes ?? '',
+        }),
+      });
+      const data = (await res.json()) as { customer?: Customer; error?: string };
+      if (!res.ok || !data.customer) {
+        toast.error(data.error ?? 'Could not update phone number');
+        return;
+      }
+      setSelectedCustomer(data.customer);
+      setCustomers((prev) => prev.map((c) => (c.id === data.customer!.id ? data.customer! : c)));
+      setEditPhoneOpen(false);
+      toast.success('Customer phone updated!');
+    } catch {
+      toast.error('Network error while updating phone');
+    } finally {
+      setSavingPhone(false);
+    }
+  };
+
+  // Optional keyboard shortcuts (F2, F4, F6, F8)
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (previewOpen || quickAddOpen || editPhoneOpen || dailyPricesOpen) return;
+      if (e.key === 'F2') {
+        e.preventDefault();
+        if (selectedCustomer) {
+          setSelectedCustomer(null);
+          setShowCustomerList(true);
+        }
+        setTimeout(() => customerSearchRef.current?.focus(), 20);
+      } else if (e.key === 'F4') {
+        e.preventDefault();
+        quickCardRef.current?.focus();
+      } else if (e.key === 'F6') {
+        e.preventDefault();
+        const el = document.getElementById('payment-received-input') as HTMLInputElement | null;
+        el?.focus();
+        el?.select();
+      } else if (e.key === 'F8') {
+        e.preventDefault();
+        if (!submitting) void handleSaveAndShare();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   return (
     <div className="max-w-4xl mx-auto space-y-5 pb-28">
       {/* Header */}
@@ -536,17 +734,42 @@ export function OnionBillClient({
               {t('onion.title')}
             </h2>
             <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-              {t('onion.subtitle')}
+              Weight-based billing: Total Actual Weight (kg) × Rate (₹/kg).
             </p>
           </div>
         </div>
-        {!isOnline && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--status-warning-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--status-warning)]">
-            <WifiOff className="h-3.5 w-3.5" />
-            Offline Mode
-          </span>
-        )}
+
+        <div className="flex items-center gap-2">
+          <GlassButton size="sm" variant="outline" onClick={() => setDailyPricesOpen(true)}>
+            <IndianRupee className="h-4 w-4" />
+            Update Daily Prices
+          </GlassButton>
+          {!isOnline && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--status-warning-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--status-warning)]">
+              <WifiOff className="h-3.5 w-3.5" />
+              Offline Mode
+            </span>
+          )}
+        </div>
       </div>
+
+      {/* Non-blocking Daily Price Confirmation Banner */}
+      {needsDailyConfirmation && products.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--accent-tint)] border border-[var(--accent-primary)]/25 px-4 py-3 text-xs sm:text-sm">
+          <span className="font-medium text-[var(--text-primary)]">
+            Confirm today&apos;s per-kg onion rates ({todayIstKey}) before billing.
+          </span>
+          <div className="flex flex-wrap gap-2">
+            <GlassButton size="sm" variant="outline" onClick={confirmTodayRates}>
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Keep Previous Rates
+            </GlassButton>
+            <GlassButton size="sm" onClick={() => setDailyPricesOpen(true)}>
+              Update Prices
+            </GlassButton>
+          </div>
+        </div>
+      )}
 
       {draftRestored && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--status-warning-bg)] border border-[var(--status-warning)]/30 px-4 py-2.5 text-xs font-medium text-[var(--status-warning)]">
@@ -566,7 +789,10 @@ export function OnionBillClient({
       <GlassCard variant="strong" className="p-4 sm:p-5 space-y-3 bg-[var(--bg-elevated)]">
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-bold text-[var(--text-primary)]">
-            1. {t('bill.customer')}
+            1. {t('bill.customer')}{' '}
+            <kbd className="ml-1.5 rounded bg-[var(--bg-canvas)] border border-[var(--glass-border)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--text-muted)]">
+              F2
+            </kbd>
           </p>
           <GlassButton size="sm" variant="outline" onClick={() => setQuickAddOpen(true)}>
             <UserPlus className="h-4 w-4" />
@@ -583,9 +809,20 @@ export function OnionBillClient({
                   {selectedCustomer.name}
                 </p>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  {selectedCustomer.mobile
-                    ? formatPhoneForDisplay(selectedCustomer.mobile)
-                    : 'One-time customer'}
+                  {selectedCustomer.mobile ? maskPhoneNumber(selectedCustomer.mobile) : 'No phone number'}
+                  {!selectedCustomer.mobile && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditPhoneValue('');
+                        setEditPhoneOpen(true);
+                      }}
+                      className="ml-2 inline-flex items-center gap-1 font-semibold text-[var(--accent-primary)] underline cursor-pointer"
+                    >
+                      <Phone className="h-3 w-3" />
+                      Add Phone
+                    </button>
+                  )}
                   {selectedCustomer.current_balance_paise !== 0 && (
                     <>
                       {' · Balance: '}
@@ -609,6 +846,7 @@ export function OnionBillClient({
         ) : (
           <div className="space-y-2.5">
             <GlassInput
+              ref={customerSearchRef}
               placeholder={t('bill.searchCustomer')}
               value={customerSearch}
               onFocus={() => setShowCustomerList(true)}
@@ -618,6 +856,20 @@ export function OnionBillClient({
               }}
               leftIcon={<Search className="h-4 w-4" />}
             />
+            {!customerSearch && !showCustomerList && customers.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {customers.slice(0, 5).map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => handleSelectCustomer(c)}
+                    className="min-h-8 rounded-full border border-[var(--glass-border)] bg-[var(--bg-canvas)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] transition-colors cursor-pointer"
+                  >
+                    {c.name}
+                  </button>
+                ))}
+              </div>
+            )}
             {(showCustomerList || customerSearch) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pt-1">
                 {filteredCustomers.map((c) => (
@@ -632,7 +884,7 @@ export function OnionBillClient({
                         {c.name}
                       </p>
                       <p className="text-xs text-[var(--text-secondary)] truncate">
-                        {c.mobile ? formatPhoneForDisplay(c.mobile) : 'Walk-in / One-time'}
+                        {c.mobile ? maskPhoneNumber(c.mobile) : 'Walk-in / One-time'}
                       </p>
                     </div>
                     {c.current_balance_paise !== 0 && (
@@ -644,28 +896,90 @@ export function OnionBillClient({
                     )}
                   </button>
                 ))}
-                {filteredCustomers.length === 0 && (
-                  <p className="text-xs text-[var(--text-secondary)] p-2 col-span-full">
-                    No matching customer. Tap &ldquo;Quick Add Customer&rdquo; to add them.
-                  </p>
-                )}
               </div>
             )}
           </div>
         )}
       </GlassCard>
 
-      {/* 2-6. Onion Line Items */}
+      {/* 2. Onion Varieties (EXACTLY 3: Small, Medium, Large Onion — all ₹/kg) */}
       <GlassCard variant="strong" className="p-4 sm:p-5 space-y-4 bg-[var(--bg-elevated)]">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm font-bold text-[var(--text-primary)]">
-            2. {t('onion.itemsHeading')}
+            2. {t('onion.itemsHeading')}{' '}
+            <kbd className="ml-1.5 rounded bg-[var(--bg-canvas)] border border-[var(--glass-border)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--text-muted)]">
+              F4
+            </kbd>
           </p>
-          <span className="text-xs text-[var(--text-secondary)]">
-            {activeItems.length} item(s) added
+          <span className="text-xs font-medium text-[var(--text-secondary)]">
+            Total: <strong>{totalBagsAll}</strong> bag(s) ·{' '}
+            <strong>{formatQuantityFromMilli(totalWeightMilliAll)} kg</strong>
           </span>
         </div>
 
+        {/* 3 Prominent Quick-Select Onion Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {products.map((p, i) => {
+            const canon = matchCanonicalOnionProduct(p);
+            const displayName = canon?.displayName ?? p.name;
+            const tamil = canon?.tamilName ?? p.tamil_name ?? '';
+            const pref = selectedCustomer
+              ? preferredPrices.find(
+                  (pp) => pp.customer_id === selectedCustomer.id && pp.product_id === p.id
+                )
+              : undefined;
+            const safeStandard = isSuspiciousLegacySackRate(
+              p.current_price_paise,
+              p.unit,
+              p.pricing_basis
+            )
+              ? 0
+              : p.current_price_paise;
+            const safePref =
+              pref && !isSuspiciousLegacySackRate(pref.preferred_price_paise, p.unit, p.pricing_basis)
+                ? pref.preferred_price_paise
+                : null;
+            const resolved = resolveEffectiveRate({
+              customerPreferredPaise: safePref,
+              standardPricePaise: safeStandard,
+            });
+            const isAdded = rows.some((r) => r.productId === p.id && parseQuantityToMilli(r.weightKg) > 0);
+            return (
+              <button
+                key={p.id}
+                ref={i === 0 ? quickCardRef : undefined}
+                type="button"
+                onClick={() => handleQuickSelectProduct(p)}
+                className={`flex flex-col items-start gap-1 rounded-xl border-2 px-4 py-3.5 text-left transition-colors cursor-pointer ${
+                  isAdded
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-tint)]'
+                    : 'border-[var(--glass-border)] bg-[var(--bg-canvas)] hover:border-[var(--accent-primary)]/60'
+                }`}
+              >
+                <div className="w-full flex items-center justify-between gap-2">
+                  <span className="text-base font-bold text-[var(--text-primary)]">{displayName}</span>
+                  {resolved.source === 'customer' && (
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                      Custom
+                    </span>
+                  )}
+                </div>
+                {tamil && <span className="text-xs text-[var(--text-secondary)]">{tamil}</span>}
+                <span
+                  className={`mt-1 text-sm font-bold tabular-nums ${
+                    resolved.source === 'unset'
+                      ? 'text-[var(--status-warning)]'
+                      : 'text-[var(--accent-primary)]'
+                  }`}
+                >
+                  {resolved.source === 'unset' ? 'Set Price' : `${formatINR(resolved.ratePaise)}/kg`}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Editable Billing Rows */}
         <div className="space-y-3">
           {rows.map((row, idx) => {
             const comp = computedRows[idx];
@@ -675,40 +989,18 @@ export function OnionBillClient({
                 className="rounded-xl border border-[var(--glass-border)] bg-[var(--bg-canvas)]/70 p-3.5 space-y-3"
               >
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                  <div className="sm:col-span-5">
+                  <div className="sm:col-span-4">
                     <GlassSelect
                       label={`${t('onion.variety')} #${idx + 1}`}
                       value={row.productId}
                       onChange={(e) => handleProductChange(row.rowId, e.target.value)}
                     >
                       {products.map((p) => {
-                        const taRef = getOnionTamilReference(p.name, p.tamil_name);
+                        const canon = matchCanonicalOnionProduct(p);
                         return (
                           <option key={p.id} value={p.id}>
-                            {p.name}
-                            {taRef ? ` — ${taRef}` : ''}
-                          </option>
-                        );
-                      })}
-                    </GlassSelect>
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <GlassSelect
-                      label={t('bill.unitSize')}
-                      value={row.unit}
-                      onChange={(e) =>
-                        setRows((prev) =>
-                          prev.map((r) => (r.rowId === row.rowId ? { ...r, unit: e.target.value } : r))
-                        )
-                      }
-                    >
-                      {Array.from(new Set([row.unit, ...ONION_UNITS])).map((u) => {
-                        const uTa = getUnitTamilReference(u);
-                        return (
-                          <option key={u} value={u}>
-                            {u}
-                            {uTa ? ` (${uTa})` : ''}
+                            {canon?.displayName ?? p.name}
+                            {(canon?.tamilName ?? p.tamil_name) ? ` — ${canon?.tamilName ?? p.tamil_name}` : ''}
                           </option>
                         );
                       })}
@@ -717,44 +1009,189 @@ export function OnionBillClient({
 
                   <div className="sm:col-span-2">
                     <GlassInput
-                      label={t('bill.qty')}
-                      type="number"
-                      inputMode="decimal"
-                      min="0"
-                      step="any"
-                      placeholder="0"
-                      value={row.quantity}
-                      onChange={(e) =>
+                      label="Bags"
+                      type="text"
+                      inputMode="numeric"
+                      disabled={row.splitMode}
+                      placeholder="1"
+                      value={row.splitMode ? String(comp.bagCount) : row.bags}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/[^0-9]/g, '');
                         setRows((prev) =>
-                          prev.map((r) =>
-                            r.rowId === row.rowId ? { ...r, quantity: e.target.value } : r
-                          )
-                        )
-                      }
+                          prev.map((r) => (r.rowId === row.rowId ? { ...r, bags: digits } : r))
+                        );
+                      }}
                     />
                   </div>
 
                   <div className="sm:col-span-3">
                     <GlassInput
-                      label={t('bill.rate')}
-                      type="number"
+                      ref={(el) => {
+                        weightRefs.current[row.rowId] = el;
+                      }}
+                      label="Total Weight (kg)"
+                      type="text"
                       inputMode="decimal"
-                      min="0"
-                      step="any"
-                      placeholder="0"
-                      value={row.rateRupees}
-                      onChange={(e) =>
-                        setRows((prev) =>
-                          prev.map((r) =>
-                            r.rowId === row.rowId ? { ...r, rateRupees: e.target.value } : r
-                          )
-                        )
+                      disabled={row.splitMode}
+                      placeholder="e.g. 168"
+                      value={
+                        row.splitMode
+                          ? comp.weightMilli > 0
+                            ? formatQuantityFromMilli(comp.weightMilli)
+                            : ''
+                          : row.weightKg
                       }
+                      onChange={(e) => {
+                        const cleaned = sanitizeDecimal(e.target.value);
+                        setRows((prev) =>
+                          prev.map((r) => (r.rowId === row.rowId ? { ...r, weightKg: cleaned } : r))
+                        );
+                      }}
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <GlassInput
+                      label="Rate (₹/kg)"
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="e.g. 45"
+                      value={row.rateRupees}
+                      onChange={(e) => {
+                        const cleaned = sanitizeDecimal(e.target.value);
+                        setRows((prev) =>
+                          prev.map((r) => (r.rowId === row.rowId ? { ...r, rateRupees: cleaned } : r))
+                        );
+                      }}
                     />
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--glass-border)]/70">
+                {/* Quick single-bag weight shortcuts + Individual Bag Weights toggle */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!row.splitMode &&
+                      QUICK_BAG_WEIGHTS_KG.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() =>
+                            setRows((prev) =>
+                              prev.map((r) =>
+                                r.rowId === row.rowId ? { ...r, bags: '1', weightKg: String(w) } : r
+                              )
+                            )
+                          }
+                          className="min-h-7 rounded-md border border-[var(--glass-border)] bg-[var(--bg-elevated)] px-2 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+                        >
+                          {w} kg
+                        </button>
+                      ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRows((prev) =>
+                        prev.map((r) =>
+                          r.rowId === row.rowId
+                            ? {
+                                ...r,
+                                splitMode: !r.splitMode,
+                                bagWeights:
+                                  !r.splitMode && r.bagWeights.length === 1 && !r.bagWeights[0]
+                                    ? r.weightKg
+                                      ? [r.weightKg]
+                                      : ['']
+                                    : r.bagWeights,
+                              }
+                            : r
+                        )
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                  >
+                    <Scale className="h-3.5 w-3.5" />
+                    {row.splitMode ? 'Use Combined Weight' : 'Individual Bag Weights'}
+                    {row.splitMode ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+
+                {/* Optional Expandable Individual Bag Weights */}
+                {row.splitMode && (
+                  <div className="rounded-lg border border-[var(--glass-border)] bg-[var(--bg-elevated)] p-3 space-y-2.5">
+                    <div className="flex flex-wrap gap-2">
+                      {row.bagWeights.map((bw, bIdx) => (
+                        <div key={bIdx} className="flex items-center gap-1">
+                          <span className="text-[11px] font-semibold text-[var(--text-secondary)] w-11">
+                            Bag {bIdx + 1}:
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="kg"
+                            value={bw}
+                            onChange={(e) => {
+                              const cleaned = sanitizeDecimal(e.target.value);
+                              setRows((prev) =>
+                                prev.map((r) => {
+                                  if (r.rowId !== row.rowId) return r;
+                                  const next = [...r.bagWeights];
+                                  next[bIdx] = cleaned;
+                                  return { ...r, bagWeights: next };
+                                })
+                              );
+                            }}
+                            className="w-20 min-h-9 rounded-md border border-[var(--glass-border)] bg-[var(--bg-canvas)] px-2 text-right text-sm font-semibold text-[var(--text-primary)] tabular-nums"
+                          />
+                          {row.bagWeights.length > 1 && (
+                            <button
+                              type="button"
+                              aria-label={`Remove Bag ${bIdx + 1}`}
+                              onClick={() =>
+                                setRows((prev) =>
+                                  prev.map((r) =>
+                                    r.rowId === row.rowId
+                                      ? { ...r, bagWeights: r.bagWeights.filter((_, i) => i !== bIdx) }
+                                      : r
+                                  )
+                                )
+                              }
+                              className="text-[var(--status-error)] px-1 cursor-pointer"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRows((prev) =>
+                            prev.map((r) =>
+                              r.rowId === row.rowId
+                                ? { ...r, bagWeights: [...r.bagWeights, ''] }
+                                : r
+                            )
+                          )
+                        }
+                        className="min-h-9 rounded-md border border-dashed border-[var(--accent-primary)] px-2.5 text-xs font-semibold text-[var(--accent-primary)] cursor-pointer"
+                      >
+                        + Add Bag
+                      </button>
+                    </div>
+                    <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                      Auto Total: <strong>{comp.bagCount}</strong> bag(s) ·{' '}
+                      <strong>{formatQuantityFromMilli(comp.weightMilli)} kg</strong>
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--glass-border)]/70">
                   <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -770,7 +1207,7 @@ export function OnionBillClient({
                       }
                       className="h-4 w-4 accent-[var(--accent-primary)] rounded"
                     />
-                    {t('bill.rememberRate')}
+                    {t('bill.rememberRate')} (₹/kg)
                   </label>
 
                   <div className="flex items-center gap-3">
@@ -794,7 +1231,6 @@ export function OnionBillClient({
           })}
         </div>
 
-        {/* 7. Add another item */}
         <GlassButton
           type="button"
           variant="outline"
@@ -806,7 +1242,7 @@ export function OnionBillClient({
         </GlassButton>
       </GlassCard>
 
-      {/* Permanent Payment Details Section (NOT collapsible, NOT optional) */}
+      {/* Permanent Payment Details Section */}
       <PaymentDetailsPanel
         grandTotalPaise={preview.invoiceTotalPaise}
         amountReceivedRupees={amountReceivedRupees}
@@ -818,7 +1254,7 @@ export function OnionBillClient({
         accentClass="emerald"
       />
 
-      {/* Sticky 8 & 9. Grand Total + Save & Share Bill */}
+      {/* Sticky Grand Total + Save & Share */}
       <div className="sticky bottom-20 lg:bottom-4 z-20">
         <GlassCard
           variant="strong"
@@ -827,7 +1263,7 @@ export function OnionBillClient({
           <div className="flex flex-wrap items-baseline gap-4">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                {t('bill.grandTotal')}
+                {t('bill.grandTotal')} ({totalBagsAll} bags · {formatQuantityFromMilli(totalWeightMilliAll)} kg)
               </p>
               <p className="text-2xl sm:text-3xl font-bold text-[var(--accent-primary)] tabular-nums">
                 {formatINR(preview.invoiceTotalPaise)}
@@ -843,14 +1279,7 @@ export function OnionBillClient({
                 }
               >
                 {formatINR(paymentSummary.remainingBalancePaise)}
-              </span>{' '}
-              (
-              {paymentSummary.status === 'paid'
-                ? t('pay.paid')
-                : paymentSummary.status === 'partial'
-                  ? t('pay.partial')
-                  : t('pay.unpaid')}
-              )
+              </span>
             </div>
           </div>
 
@@ -861,7 +1290,10 @@ export function OnionBillClient({
             onClick={handleSaveAndShare}
           >
             <Share2 className="h-5 w-5" />
-            {t('bill.saveShare')}
+            <span>{t('bill.saveShare')}</span>
+            <kbd className="hidden sm:inline ml-1 rounded bg-white/20 px-1.5 py-0.5 text-[10px] font-mono">
+              F8
+            </kbd>
           </GlassButton>
         </GlassCard>
       </div>
@@ -905,7 +1337,66 @@ export function OnionBillClient({
         </form>
       </GlassDialog>
 
-      {/* PNG Image Preview & WhatsApp Share Dialog */}
+      {/* Edit Customer Phone Dialog */}
+      <GlassDialog
+        open={editPhoneOpen}
+        onOpenChange={setEditPhoneOpen}
+        title="Add Customer Phone Number"
+        description={selectedCustomer ? `Save WhatsApp number for ${selectedCustomer.name}` : undefined}
+      >
+        <form onSubmit={handleSaveCustomerPhone} className="space-y-4">
+          <GlassInput
+            label="Mobile / WhatsApp Number"
+            inputMode="tel"
+            required
+            placeholder="10-digit mobile number"
+            value={editPhoneValue}
+            onChange={(e) => setEditPhoneValue(e.target.value)}
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <GlassButton type="button" variant="ghost" onClick={() => setEditPhoneOpen(false)}>
+              Cancel
+            </GlassButton>
+            <GlassButton type="submit" loading={savingPhone}>
+              Save Number
+            </GlassButton>
+          </div>
+        </form>
+      </GlassDialog>
+
+      {/* Update Daily Onion Prices (₹/kg) Dialog */}
+      <DailyPricesDialog
+        open={dailyPricesOpen}
+        onOpenChange={setDailyPricesOpen}
+        products={products}
+        lastUpdatedMap={lastUpdatedMap}
+        timezone={timezone}
+        onSaved={(updatedProducts) => {
+          setProducts(updatedProducts);
+          const nowIso = new Date().toISOString();
+          setLastUpdatedMap((prev) => {
+            const next = { ...prev };
+            for (const p of updatedProducts) next[p.id] = nowIso;
+            return next;
+          });
+          confirmTodayRates();
+          // Update ONLY untouched rows (never overwrite manually entered rates!)
+          setRows((prev) =>
+            prev.map((row) => {
+              if (row.weightKg.trim() !== '' || row.splitMode) return row;
+              const updated = updatedProducts.find((p) => p.id === row.productId);
+              if (!updated) return row;
+              const ratePaise = getProductPerKgRate(updated, selectedCustomer?.id);
+              return {
+                ...row,
+                rateRupees: ratePaise > 0 ? String(paiseToRupeesNumber(ratePaise)) : '',
+              };
+            })
+          );
+        }}
+      />
+
+      {/* Compact Bill Completion & WhatsApp Dialog */}
       <BillImagePreviewDialog
         open={previewOpen}
         onOpenChange={setPreviewOpen}
@@ -913,10 +1404,10 @@ export function OnionBillClient({
         invoiceId={createdInvoiceId}
         onCreateNew={() => {
           setPreviewOpen(false);
-          resetForm();
+          void resetForm();
         }}
         onDone={() => {
-          resetForm();
+          void resetForm();
         }}
       />
     </div>

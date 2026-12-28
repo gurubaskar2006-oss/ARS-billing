@@ -70,6 +70,10 @@ export interface BusinessSettings {
   next_onion_seq?: number;
   next_function_seq?: number;
   default_bill_layout?: BillLayout;
+  shop_number?: string | null;
+  business_description?: string | null;
+  secondary_contact?: string | null;
+  gpay_number?: string | null;
   currency_code: string;
   currency_symbol: string;
   timezone: string;
@@ -114,6 +118,7 @@ export interface Product {
   billing_module?: BillingModule;
   description: string | null;
   unit: string;
+  pricing_basis?: 'per_kg' | 'per_unit';
   current_price_paise: number;
   current_stock: number;
   track_inventory: boolean;
@@ -191,6 +196,9 @@ export interface InvoiceItem {
   unit: string;
   quantity: number;
   quantity_milli?: number | null;
+  bag_count?: number | null;
+  bag_weights_kg?: number[] | null;
+  pricing_basis?: 'per_kg' | 'per_unit';
   standard_price_paise: number;
   unit_price_paise: number;
   line_total_paise: number;
