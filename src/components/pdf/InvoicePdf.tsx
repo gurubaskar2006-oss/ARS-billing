@@ -196,9 +196,15 @@ export function InvoicePdfDocument({ business, settings, customer, invoice, item
         <View style={styles.summaryWrapper} wrap={false}>
           <View style={styles.summaryBox}>
             <View style={styles.summaryRow}>
-              <Text>Current Purchase</Text>
+              <Text>{(invoice.total_weighing_charge_paise ?? 0) > 0 ? 'Onion Purchase' : 'Current Purchase'}</Text>
               <Text>{formatINR(invoice.subtotal_paise)}</Text>
             </View>
+            {(invoice.total_weighing_charge_paise ?? 0) > 0 && (
+              <View style={styles.summaryRow}>
+                <Text>Weighing Charge</Text>
+                <Text>{formatINR(invoice.total_weighing_charge_paise ?? 0)}</Text>
+              </View>
+            )}
             {invoice.discount_paise > 0 && (
               <View style={styles.summaryRow}>
                 <Text>Discount</Text>

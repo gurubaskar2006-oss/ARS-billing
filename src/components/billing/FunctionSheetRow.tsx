@@ -28,7 +28,6 @@ function sanitizeDecimalInput(raw: string): string {
 export const FunctionSheetRow = React.memo(function FunctionSheetRow({
   rowKey,
   serialNumber,
-  tamilName,
   englishName,
   unit,
   quantity,

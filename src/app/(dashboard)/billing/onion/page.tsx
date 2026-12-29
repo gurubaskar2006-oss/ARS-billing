@@ -41,14 +41,14 @@ export default async function OnionBillingPage({
   if (duplicate) {
     const { data: inv } = await supabase
       .from('invoices')
-      .select('customer_id, weighing_charge_per_sack_paise')
+      .select('customer_id, total_weighing_charge_paise')
       .eq('id', duplicate)
       .eq('business_id', ctx.businessId)
       .single();
     if (inv) {
       duplicateCustomerId = inv.customer_id;
-      if (inv.weighing_charge_per_sack_paise && inv.weighing_charge_per_sack_paise > 0) {
-        duplicateWeighingCharge = String(inv.weighing_charge_per_sack_paise / 100);
+      if (inv.total_weighing_charge_paise && inv.total_weighing_charge_paise > 0) {
+        duplicateWeighingCharge = String(inv.total_weighing_charge_paise / 100);
       }
     }
 

@@ -352,10 +352,11 @@ export function InvoiceDetailClient({
               </div>
               <div className="flex justify-between">
                 <span className="text-[var(--text-secondary)]">
-                  Weighing Charges
-                  {invoice.total_sacks
-                    ? ` (${invoice.total_sacks} sacks × ₹${(invoice.weighing_charge_per_sack_paise ?? 0) / 100})`
-                    : ''}
+                  {(invoice.weighing_charge_per_sack_paise ?? 0) > 0 &&
+                  invoice.template_version !== 'v5-ars-garden-flat-weighing-en' &&
+                  invoice.total_sacks
+                    ? `Weighing Charges (${invoice.total_sacks} sacks × ₹${(invoice.weighing_charge_per_sack_paise ?? 0) / 100})`
+                    : 'Weighing Charge'}
                 </span>
                 <CurrencyDisplay paise={invoice.total_weighing_charge_paise ?? 0} />
               </div>

@@ -215,14 +215,14 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     }
   }, [language]);
 
-  const setLanguage = React.useCallback((_next: AppLanguage) => {
+  const setLanguage = React.useCallback(() => {
     if (typeof window === 'undefined') return;
     window.localStorage.setItem(STORAGE_KEY, 'en');
     window.dispatchEvent(new Event('tradeflow-lang-change'));
   }, []);
 
   const toggleLanguage = React.useCallback(() => {
-    setLanguage('en');
+    setLanguage();
   }, [setLanguage]);
 
   const t = React.useCallback(

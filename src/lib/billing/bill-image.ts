@@ -877,7 +877,10 @@ function drawArsGardenHeader(
 
   ctx.textAlign = 'left';
   ctx.font = `700 22px ${FONT_STACK}`;
-  const isV4EnglishOnly = data.templateVersion === 'v4-ars-garden-single-onion-en' || !data.items.some((i) => i.tamilName);
+  const isV4EnglishOnly =
+    data.templateVersion === 'v5-ars-garden-flat-weighing-en' ||
+    data.templateVersion === 'v4-ars-garden-single-onion-en' ||
+    !data.items.some((i) => i.tamilName);
   const custLabel = isV4EnglishOnly ? 'To:' : 'To / வாடிக்கையாளர்:';
   const custLabelW = ctx.measureText(custLabel).width;
   const nameStartX = padX + 20 + custLabelW + 18;
@@ -970,14 +973,20 @@ function drawArsGardenFooter(
   const statusText = getPaymentStatusLabel(totalPaise, receivedPaise, true);
 
   const showWeighing =
+    data.templateVersion === 'v5-ars-garden-flat-weighing-en' ||
     data.templateVersion === 'v4-ars-garden-single-onion-en' ||
     totalWeighingPaise > 0 ||
     weighingPerSackPaise > 0;
 
-  const weighingLabel =
-    totalWeighingPaise > 0 && totalSacks > 0
-      ? `Weighing Charges (${totalSacks} sacks × ${formatINR(weighingPerSackPaise)})`
-      : 'Weighing Charges';
+  // Flat weighing charge for v5/new bills; preserve historical per-sack breakdown ONLY for older v4 rows
+  const isHistoricalPerSack =
+    data.templateVersion !== 'v5-ars-garden-flat-weighing-en' &&
+    weighingPerSackPaise > 0 &&
+    totalSacks > 0;
+
+  const weighingLabel = isHistoricalPerSack
+    ? `Weighing Charges (${totalSacks} sacks × ${formatINR(weighingPerSackPaise)})`
+    : 'Weighing Charge';
 
   const rows: Array<{ label: string; value: string; bg: string; fg: string }> = [
     ...(showWeighing
@@ -1158,6 +1167,7 @@ async function generateTraditionalOnionBillPng(
     isWeightBased,
     hasBagBreakdown,
     hasWeighingSummary:
+      data.templateVersion === 'v5-ars-garden-flat-weighing-en' ||
       data.templateVersion === 'v4-ars-garden-single-onion-en' ||
       (data.totalWeighingChargePaise ?? 0) > 0 ||
       (data.weighingChargePerSackPaise ?? 0) > 0,

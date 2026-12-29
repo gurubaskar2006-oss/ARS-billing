@@ -25,6 +25,7 @@ export interface OfflineInvoiceDraft {
   customerPhone?: string;
   items: OfflineDraftItem[];
   amountReceivedPaise: number;
+  weighingChargePaise?: number;
   weighingChargePerSackPaise?: number;
   paymentMethod: PaymentMethod | null;
   discountPaise: number;

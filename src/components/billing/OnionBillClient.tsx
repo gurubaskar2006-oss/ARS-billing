@@ -30,7 +30,6 @@ import {
   parseQuantityToMilli,
   rupeesToPaise,
 } from '@/lib/financial/money';
-import { computeWeighingChargePaise } from '@/lib/catalogue/onion-products';
 import { useOnlineStatus } from '@/components/layout/ConnectionBadge';
 import {
   clearActiveAutoDraft,
@@ -134,7 +133,7 @@ export function OnionBillClient({
       : [{ rowId: 'initial-0', bags: '', weightKg: '', rateRupees: '' }]
   );
 
-  // Optional Weighing Charge per Sack (₹) — default empty / ₹0 for every new invoice
+  // Optional flat Weighing Charge (₹) — default empty / ₹0 for every new invoice
   const [weighingChargeRupees, setWeighingChargeRupees] = React.useState(duplicateWeighingCharge);
 
   // Permanent Payment Details
@@ -189,7 +188,9 @@ export function OnionBillClient({
             }))
           );
         }
-        if (typeof draft.weighingChargePerSackPaise === 'number' && draft.weighingChargePerSackPaise > 0) {
+        if (typeof draft.weighingChargePaise === 'number' && draft.weighingChargePaise > 0) {
+          setWeighingChargeRupees(String(draft.weighingChargePaise / 100));
+        } else if (typeof draft.weighingChargePerSackPaise === 'number' && draft.weighingChargePerSackPaise > 0) {
           setWeighingChargeRupees(String(draft.weighingChargePerSackPaise / 100));
         }
         if (draft.amountReceivedPaise > 0) {
@@ -256,11 +257,8 @@ export function OnionBillClient({
     [computedRows]
   );
 
-  // Total Weighing Charges = Total Sacks × Weighing Charge per Sack
-  const totalWeighingChargePaise = React.useMemo(
-    () => computeWeighingChargePaise(totalSacks, parsedWeighingChargePerSackPaise),
-    [totalSacks, parsedWeighingChargePerSackPaise]
-  );
+  // Flat Weighing Charge = Exact amount manually entered by owner (NEVER multiplied by sacks or weight)
+  const totalWeighingChargePaise = parsedWeighingChargePerSackPaise;
 
   const taxPaise = React.useMemo(() => {
     if (!taxEnabled || defaultTaxRateBps <= 0) return 0;
@@ -312,7 +310,7 @@ export function OnionBillClient({
           unitPricePaise: r.ratePaise,
         })),
         amountReceivedPaise: parsedReceivedPaise,
-        weighingChargePerSackPaise: parsedWeighingChargePerSackPaise,
+        weighingChargePaise: parsedWeighingChargePerSackPaise,
         paymentMethod,
         discountPaise: 0,
         notes,
@@ -448,7 +446,7 @@ export function OnionBillClient({
           unitPricePaise: r.ratePaise,
         })),
         amountReceivedPaise: parsedReceivedPaise,
-        weighingChargePerSackPaise: parsedWeighingChargePerSackPaise,
+        weighingChargePaise: parsedWeighingChargePerSackPaise,
         paymentMethod: parsedReceivedPaise > 0 ? paymentMethod : null,
         discountPaise: 0,
         notes,
@@ -466,7 +464,7 @@ export function OnionBillClient({
           customerId: selectedCustomer.id,
           idempotencyKey: idempotencyKeyRef.current || crypto.randomUUID(),
           billType: 'onion',
-          weighingChargePerSackPaise: parsedWeighingChargePerSackPaise,
+          weighingChargePaise: parsedWeighingChargePerSackPaise,
           items: validRows.map((r) => ({
             productId: onionProduct.id,
             quantity: Math.max(1, Math.round(r.weightMilli / 1000)),
@@ -517,7 +515,7 @@ export function OnionBillClient({
         businessFooter,
         billNumber: data.invoice_number,
         billType: 'onion',
-        templateVersion: 'v4-ars-garden-single-onion-en',
+        templateVersion: 'v5-ars-garden-flat-weighing-en',
         issuedAt,
         timezone,
         customerId: selectedCustomer.id,
@@ -537,8 +535,7 @@ export function OnionBillClient({
         })),
         subtotalPaise: data.subtotal_paise ?? onionSubtotalPaise,
         totalSacks: data.total_sacks ?? totalSacks,
-        weighingChargePerSackPaise:
-          data.weighing_charge_per_sack_paise ?? parsedWeighingChargePerSackPaise,
+        weighingChargePerSackPaise: 0,
         totalWeighingChargePaise: data.total_weighing_charge_paise ?? totalWeighingChargePaise,
         taxPaise,
         discountPaise: 0,
@@ -832,20 +829,20 @@ export function OnionBillClient({
         </GlassButton>
       </GlassCard>
 
-      {/* 3. Optional Weighing Charges Section */}
+      {/* 3. Optional Flat Weighing Charge Section */}
       <GlassCard variant="strong" className="p-4 sm:p-5 space-y-3 border border-[var(--glass-border)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
             <Scale className="h-4 w-4 text-[#7A1E24] dark:text-rose-400" />
-            <span>3. Weighing Charges</span>
+            <span>3. Weighing Charge</span>
           </h3>
-          <span className="text-xs text-[var(--text-secondary)]">Optional — defaults to ₹0</span>
+          <span className="text-xs text-[var(--text-secondary)]">Optional — flat amount for this bill</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
           <div className="sm:col-span-5">
             <GlassInput
-              label="Weighing Charge per Sack (₹)"
+              label="Weighing Charge (₹)"
               type="text"
               inputMode="decimal"
               placeholder="0"
@@ -856,8 +853,8 @@ export function OnionBillClient({
           <div className="sm:col-span-7 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--glass-border)] px-4 py-3 text-sm">
             <span className="text-[var(--text-secondary)]">
               {totalWeighingChargePaise > 0
-                ? `${totalSacks} sack(s) × ${formatINR(parsedWeighingChargePerSackPaise)}`
-                : 'No weighing charges applied'}
+                ? 'Flat weighing charge for this bill'
+                : 'No weighing charge applied'}
             </span>
             <strong className="text-base font-bold text-[var(--text-primary)] tabular-nums">
               {formatINR(totalWeighingChargePaise)}
@@ -873,11 +870,7 @@ export function OnionBillClient({
           <strong className="tabular-nums">{formatINR(onionSubtotalPaise)}</strong>
         </div>
         <div className="flex justify-between">
-          <span className="text-[var(--text-secondary)]">
-            {totalWeighingChargePaise > 0
-              ? `Weighing Charges (${totalSacks} sacks × ${formatINR(parsedWeighingChargePerSackPaise)})`
-              : 'Weighing Charges'}
-          </span>
+          <span className="text-[var(--text-secondary)]">Weighing Charge</span>
           <strong className="tabular-nums">{formatINR(totalWeighingChargePaise)}</strong>
         </div>
         <div className="flex justify-between text-base font-bold border-t border-[var(--glass-border)] pt-2">
