@@ -122,6 +122,7 @@ export async function POST(request: Request) {
       p_function_date: d.functionDate || null,
       p_delivery_date: d.deliveryDate || null,
       p_delivery_location: d.deliveryLocation || null,
+      p_weighing_charge_per_sack_paise: d.billType === 'function' ? 0 : d.weighingChargePerSackPaise ?? 0,
     });
 
     if (error) {

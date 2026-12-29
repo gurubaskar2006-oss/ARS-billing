@@ -1,7 +1,7 @@
 import { requireBusinessContext } from '@/lib/auth/context';
 import { createClient } from '@/lib/supabase/server';
 import { OnionBillClient } from '@/components/billing/OnionBillClient';
-import { filterAndOrderOnionProducts } from '@/lib/catalogue/onion-products';
+import { selectCanonicalSingleOnionProduct } from '@/lib/catalogue/onion-products';
 import { SHOP_BRANDING } from '@/config/branding';
 
 export default async function OnionBillingPage({
@@ -13,12 +13,7 @@ export default async function OnionBillingPage({
   const ctx = await requireBusinessContext();
   const supabase = await createClient();
 
-  const [
-    { data: customers },
-    { data: products },
-    { data: preferredPrices },
-    { data: priceHistory },
-  ] = await Promise.all([
+  const [{ data: customers }, { data: products }] = await Promise.all([
     supabase
       .from('customers')
       .select('*')
@@ -31,63 +26,42 @@ export default async function OnionBillingPage({
       .eq('business_id', ctx.businessId)
       .eq('is_active', true)
       .order('sort_order', { ascending: true }),
-    supabase
-      .from('customer_product_prices')
-      .select('*')
-      .eq('business_id', ctx.businessId),
-    supabase
-      .from('product_price_history')
-      .select('product_id, changed_at')
-      .eq('business_id', ctx.businessId)
-      .order('changed_at', { ascending: false })
-      .limit(100),
   ]);
 
-  // Strict exact 3-variety Onion Billing filter (Small, Medium, Large Onion — never includes Garlic)
-  const onionProducts = filterAndOrderOnionProducts(products ?? []);
-
-  // Build latest price update timestamp per product
-  const lastUpdatedMap: Record<string, string> = {};
-  for (const h of priceHistory ?? []) {
-    if (!lastUpdatedMap[h.product_id]) {
-      lastUpdatedMap[h.product_id] = h.changed_at;
-    }
-  }
+  const onionProduct = selectCanonicalSingleOnionProduct(products ?? []);
 
   let duplicateItems: Array<{
-    productId: string;
-    quantity: string;
-    unit: string;
-    unitPricePaise: number;
-    bagCount?: number | null;
-    bagWeightsKg?: number[] | null;
-    pricingBasis?: 'per_kg' | 'per_unit';
+    bagCount: string;
+    weightKg: string;
+    rateRupees: string;
   }> = [];
+  let duplicateWeighingCharge = '';
   let duplicateCustomerId = customerId;
 
   if (duplicate) {
     const { data: inv } = await supabase
       .from('invoices')
-      .select('customer_id')
+      .select('customer_id, weighing_charge_per_sack_paise')
       .eq('id', duplicate)
       .eq('business_id', ctx.businessId)
       .single();
-    if (inv) duplicateCustomerId = inv.customer_id;
+    if (inv) {
+      duplicateCustomerId = inv.customer_id;
+      if (inv.weighing_charge_per_sack_paise && inv.weighing_charge_per_sack_paise > 0) {
+        duplicateWeighingCharge = String(inv.weighing_charge_per_sack_paise / 100);
+      }
+    }
 
     const { data: invItems } = await supabase
       .from('invoice_items')
-      .select('product_id, quantity, quantity_milli, unit, unit_price_paise, bag_count, bag_weights_kg, pricing_basis')
+      .select('quantity, quantity_milli, unit_price_paise, bag_count')
       .eq('invoice_id', duplicate)
       .eq('business_id', ctx.businessId);
 
     duplicateItems = (invItems ?? []).map((it) => ({
-      productId: it.product_id,
-      quantity: it.quantity_milli ? String(it.quantity_milli / 1000) : String(it.quantity),
-      unit: it.unit,
-      unitPricePaise: it.unit_price_paise,
-      bagCount: it.bag_count ?? null,
-      bagWeightsKg: it.bag_weights_kg ?? null,
-      pricingBasis: it.pricing_basis === 'per_unit' ? 'per_unit' : 'per_kg',
+      bagCount: it.bag_count ? String(it.bag_count) : String(it.quantity ?? ''),
+      weightKg: it.quantity_milli ? String(it.quantity_milli / 1000) : String(it.quantity ?? ''),
+      rateRupees: it.unit_price_paise ? String(it.unit_price_paise / 100) : '',
     }));
   }
 
@@ -105,11 +79,10 @@ export default async function OnionBillingPage({
       businessFooter={ctx.settings.invoice_footer}
       timezone={ctx.settings.timezone}
       initialCustomers={customers ?? []}
-      products={onionProducts}
-      preferredPrices={preferredPrices ?? []}
-      lastUpdatedMap={lastUpdatedMap}
+      onionProduct={onionProduct}
       preselectedCustomerId={duplicateCustomerId}
       duplicateItems={duplicateItems}
+      duplicateWeighingCharge={duplicateWeighingCharge}
       taxEnabled={ctx.settings.tax_enabled}
       defaultTaxRateBps={ctx.settings.default_tax_rate_bps}
     />

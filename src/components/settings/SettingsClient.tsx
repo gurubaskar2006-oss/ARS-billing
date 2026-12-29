@@ -3,9 +3,8 @@
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { Save, Download, MessageCircle, ShieldCheck, Languages } from 'lucide-react';
+import { Save, Download, MessageCircle, ShieldCheck } from 'lucide-react';
 import { GlassButton, GlassCard, GlassInput, GlassSelect, GlassTextarea } from '@/components/glass';
-import { useLanguage } from '@/components/providers/LanguageProvider';
 import { BillStorageCard } from './BillStorageCard';
 import { BackupRestoreCard } from './BackupRestoreCard';
 import type { BillLayout, Business, BusinessSettings } from '@/types/database';
@@ -20,7 +19,6 @@ export function SettingsClient({
   whatsAppCloudConfigured: boolean;
 }) {
   const router = useRouter();
-  const { language, setLanguage, t } = useLanguage();
   const [saving, setSaving] = React.useState(false);
 
   const [form, setForm] = React.useState({
@@ -95,43 +93,6 @@ export function SettingsClient({
             <strong>ARS GARDEN VEGETABLES</strong> details and click <strong>Save Settings</strong> so all new bills and WhatsApp messages use your real shop identity.
           </div>
         )}
-
-        {/* Language / Tamil Mode Switcher Card */}
-        <GlassCard variant="strong" className="p-5 space-y-3 bg-[var(--bg-elevated)]">
-          <div className="flex items-center gap-2">
-            <Languages className="h-5 w-5 text-[var(--accent-primary)]" />
-            <h3 className="text-base font-semibold text-[var(--text-primary)]">
-              {t('set.language')}
-            </h3>
-          </div>
-          <p className="text-xs text-[var(--text-secondary)]">
-            {t('set.languageDesc')}
-          </p>
-          <div className="grid grid-cols-2 gap-3 pt-1">
-            <button
-              type="button"
-              onClick={() => setLanguage('en')}
-              className={`min-h-12 rounded-xl border-2 px-4 text-sm font-bold transition-colors cursor-pointer ${
-                language === 'en'
-                  ? 'border-[var(--accent-primary)] bg-[var(--accent-tint)] text-[var(--accent-primary)]'
-                  : 'border-[var(--glass-border)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {t('set.englishMode')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setLanguage('ta')}
-              className={`min-h-12 rounded-xl border-2 px-4 text-sm font-bold transition-colors cursor-pointer ${
-                language === 'ta'
-                  ? 'border-[var(--accent-primary)] bg-[var(--accent-tint)] text-[var(--accent-primary)]'
-                  : 'border-[var(--glass-border)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {t('set.tamilMode')}
-            </button>
-          </div>
-        </GlassCard>
 
         <GlassCard variant="strong" className="p-5 space-y-4">
           <h3 className="text-base font-semibold text-[var(--text-primary)]">Business Profile</h3>

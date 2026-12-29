@@ -189,8 +189,8 @@ function subscribeToLanguage(callback: () => void) {
 }
 
 function getLanguageSnapshot(): AppLanguage {
-  if (typeof window === 'undefined') return 'en';
-  return window.localStorage.getItem(STORAGE_KEY) === 'ta' ? 'ta' : 'en';
+  // Client-confirmed English-only software interface
+  return 'en';
 }
 
 const emptyHydrationSubscribe = () => () => {};
@@ -215,23 +215,23 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     }
   }, [language]);
 
-  const setLanguage = React.useCallback((next: AppLanguage) => {
+  const setLanguage = React.useCallback((_next: AppLanguage) => {
     if (typeof window === 'undefined') return;
-    window.localStorage.setItem(STORAGE_KEY, next);
+    window.localStorage.setItem(STORAGE_KEY, 'en');
     window.dispatchEvent(new Event('tradeflow-lang-change'));
   }, []);
 
   const toggleLanguage = React.useCallback(() => {
-    setLanguage(language === 'ta' ? 'en' : 'ta');
-  }, [language, setLanguage]);
+    setLanguage('en');
+  }, [setLanguage]);
 
   const t = React.useCallback(
     (key: string, fallback?: string) => {
       const entry = TRANSLATIONS[key];
-      if (entry) return language === 'ta' ? entry.ta : entry.en;
+      if (entry) return entry.en;
       return fallback ?? key;
     },
-    [language]
+    []
   );
 
   const value = React.useMemo(

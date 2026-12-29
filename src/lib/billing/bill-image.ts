@@ -61,6 +61,10 @@ export interface BillImageData {
   brandColor?: string;
   billNumber: string;
   billType: BillType;
+  templateVersion?: string | null;
+  totalSacks?: number;
+  weighingChargePerSackPaise?: number;
+  totalWeighingChargePaise?: number;
   issuedAt: string;
   timezone?: string;
   customerId?: string | null;
@@ -134,13 +138,16 @@ export function computeOnionBillCanvasHeight(params: {
   hasNotes: boolean;
   isWeightBased?: boolean;
   hasBagBreakdown?: boolean;
+  hasWeighingSummary?: boolean;
 }): number {
-  const headerBlockH = params.isWeightBased ? 360 : 345;
+  const headerBlockH = params.isWeightBased ? 375 : 345;
   const colHeaderH = 66;
   const rowH = params.hasBagBreakdown ? 114 : params.hasTamilNames ? 96 : 74;
   const totalsBarH = params.isWeightBased ? 60 : 0;
   const tableH = colHeaderH + Math.max(1, params.itemCount) * rowH + totalsBarH;
-  const footerBoxH = params.hasPrevBalance ? 305 : 240;
+  const baseRows = params.hasWeighingSummary ? 5 : 3;
+  const extraPrevRows = params.hasPrevBalance ? 2 : 0;
+  const footerBoxH = (baseRows + extraPrevRows) * 58;
   const notesPad = params.hasNotes ? 20 : 0;
   const bottomCreditPad = 84;
   return headerBlockH + tableH + 24 + footerBoxH + notesPad + bottomCreditPad;
@@ -154,12 +161,18 @@ function formatPlainAmount(paise: number): string {
   return rem === 0 ? whole : `${whole}.${String(rem).padStart(2, '0')}`;
 }
 
-export function getPaymentStatusLabel(currentBillTotalPaise: number, receivedPaise: number): string {
+export function getPaymentStatusLabel(
+  currentBillTotalPaise: number,
+  receivedPaise: number,
+  englishOnly = true
+): string {
   if (currentBillTotalPaise > 0 && receivedPaise >= currentBillTotalPaise) {
-    return 'PAID / முழுமையாக செலுத்தப்பட்டது';
+    return englishOnly ? 'PAID' : 'PAID / முழுமையாக செலுத்தப்பட்டது';
   }
-  if (receivedPaise > 0) return 'PARTIALLY PAID / பகுதி செலுத்தப்பட்டது';
-  return 'UNPAID / செலுத்தப்படவில்லை';
+  if (receivedPaise > 0) {
+    return englishOnly ? 'PARTIALLY PAID' : 'PARTIALLY PAID / பகுதி செலுத்தப்பட்டது';
+  }
+  return englishOnly ? 'UNPAID' : 'UNPAID / செலுத்தப்படவில்லை';
 }
 
 function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
@@ -240,8 +253,8 @@ function drawTraditionalHeader(
   ctx.textAlign = 'center';
   ctx.fillText(
     data.billType === 'function'
-      ? 'MARRIAGE & FUNCTION ORDER BILL  •  திருமணம் மற்றும் விசேஷ ஆர்டர் பில்'
-      : 'ONION WHOLESALE BILL  •  வெங்காயம் மொத்த விற்பனை பில்',
+      ? 'MARRIAGE & FUNCTION ORDER BILL'
+      : 'ONION WHOLESALE BILL',
     width / 2,
     y
   );
@@ -565,8 +578,8 @@ async function generateTraditionalFunctionBillPng(
     ctx.textAlign = 'center';
     ctx.fillText('NO', x + wSno / 2, y + 36);
     ctx.textAlign = 'left';
-    ctx.fillText('தமிழ் / ITEM', x + wSno + 10, y + 36);
-    ctx.fillText('ENGLISH', x + wSno + wTa + 10, y + 36);
+    ctx.fillText('ITEM', x + wSno + 10, y + 36);
+    ctx.fillText('UNIT', x + wSno + wTa + 10, y + 36);
     ctx.textAlign = 'right';
     ctx.fillText('KGS', x + wSno + wTa + wEn + wQty - 10, y + 36);
     ctx.fillText('RATE', x + wSno + wTa + wEn + wQty + wRate - 10, y + 36);
@@ -585,7 +598,7 @@ async function generateTraditionalFunctionBillPng(
     ctx.fillStyle = NAVY;
     ctx.font = `700 22px ${FONT_STACK}`;
     ctx.textAlign = 'center';
-    ctx.fillText(`${titleEn}  —  ${titleTa}`, x + tableW / 2, y + 30);
+    ctx.fillText(titleTa ? `${titleEn}  —  ${titleTa}` : titleEn, x + tableW / 2, y + 30);
     return y + sectionHeaderH;
   };
 
@@ -676,18 +689,18 @@ async function generateTraditionalFunctionBillPng(
     ry = drawProductRow(rightX, ry, rightCols, r, idx);
   });
 
-  ry = drawSectionBar(rightX, ry, 'CHINESE ITEMS', 'சீன வகைகள்');
+  ry = drawSectionBar(rightX, ry, 'CHINESE ITEMS', '');
   rightChinese.forEach((r, idx) => {
     ry = drawProductRow(rightX, ry, rightCols, r, idx);
   });
 
-  ry = drawSectionBar(rightX, ry, 'FRUITS', 'பழங்கள்');
+  ry = drawSectionBar(rightX, ry, 'FRUITS', '');
   rightFruits.forEach((r, idx) => {
     ry = drawProductRow(rightX, ry, rightCols, r, idx);
   });
 
   if (extraItems.length > 0) {
-    ry = drawSectionBar(rightX, ry, 'EXTRA ITEMS', 'கூடுதல் பொருட்கள்');
+    ry = drawSectionBar(rightX, ry, 'EXTRA ITEMS', '');
     extraItems.forEach((r, idx) => {
       ry = drawProductRow(rightX, ry, rightCols, r, idx);
     });
@@ -864,7 +877,8 @@ function drawArsGardenHeader(
 
   ctx.textAlign = 'left';
   ctx.font = `700 22px ${FONT_STACK}`;
-  const custLabel = 'To / வாடிக்கையாளர்:';
+  const isV4EnglishOnly = data.templateVersion === 'v4-ars-garden-single-onion-en' || !data.items.some((i) => i.tamilName);
+  const custLabel = isV4EnglishOnly ? 'To:' : 'To / வாடிக்கையாளர்:';
   const custLabelW = ctx.measureText(custLabel).width;
   const nameStartX = padX + 20 + custLabelW + 18;
   const maxNameW = Math.max(180, width - padX - rightColW - nameStartX - 24);
@@ -942,6 +956,10 @@ function drawArsGardenFooter(
 ): void {
   const accent = data.brandColor && /^#[0-9a-fA-F]{6}$/.test(data.brandColor) ? data.brandColor : MAROON;
   const totalPaise = Math.trunc(data.invoiceTotalPaise);
+  const onionPurchasePaise = Math.trunc(data.subtotalPaise);
+  const totalSacks = Math.max(0, Math.trunc(data.totalSacks ?? 0));
+  const weighingPerSackPaise = Math.max(0, Math.trunc(data.weighingChargePerSackPaise ?? 0));
+  const totalWeighingPaise = Math.max(0, Math.trunc(data.totalWeighingChargePaise ?? 0));
   const prevBalancePaise = Math.trunc(data.previousBalancePaise ?? 0);
   const hasPrevBalance = prevBalancePaise !== 0;
   const totalPayablePaise = prevBalancePaise + totalPaise;
@@ -949,12 +967,77 @@ function drawArsGardenFooter(
   const balancePaise = hasPrevBalance
     ? totalPayablePaise - receivedPaise
     : Math.max(0, totalPaise - receivedPaise);
-  // Current bill payment status is evaluated against THIS invoice total,
-  // distinct from any carried-forward previous customer balance.
-  const statusText = getPaymentStatusLabel(totalPaise, receivedPaise);
+  const statusText = getPaymentStatusLabel(totalPaise, receivedPaise, true);
+
+  const showWeighing =
+    data.templateVersion === 'v4-ars-garden-single-onion-en' ||
+    totalWeighingPaise > 0 ||
+    weighingPerSackPaise > 0;
+
+  const weighingLabel =
+    totalWeighingPaise > 0 && totalSacks > 0
+      ? `Weighing Charges (${totalSacks} sacks × ${formatINR(weighingPerSackPaise)})`
+      : 'Weighing Charges';
+
+  const rows: Array<{ label: string; value: string; bg: string; fg: string }> = [
+    ...(showWeighing
+      ? [
+          {
+            label: 'Onion Purchase',
+            value: formatINR(onionPurchasePaise),
+            bg: '#FFFFFF',
+            fg: TEXT_DARK,
+          },
+          {
+            label: weighingLabel,
+            value: formatINR(totalWeighingPaise),
+            bg: '#FFFFFF',
+            fg: TEXT_DARK,
+          },
+        ]
+      : []),
+    {
+      label: 'Current Bill Total',
+      value: formatINR(totalPaise),
+      bg: MAROON_LIGHT,
+      fg: accent,
+    },
+    ...(hasPrevBalance
+      ? [
+          {
+            label: prevBalancePaise < 0 ? 'Previous Advance' : 'Previous Pending',
+            value:
+              prevBalancePaise < 0
+                ? `${formatINR(Math.abs(prevBalancePaise))} Cr`
+                : formatINR(prevBalancePaise),
+            bg: '#FFFFFF',
+            fg: TEXT_DARK,
+          },
+          {
+            label: 'Total Payable',
+            value: formatINR(totalPayablePaise),
+            bg: MAROON_LIGHT,
+            fg: accent,
+          },
+        ]
+      : []),
+    {
+      label: 'Payment Received',
+      value: formatINR(receivedPaise),
+      bg: '#FFFFFF',
+      fg: '#15803D',
+    },
+    {
+      label: balancePaise < 0 ? 'Advance Credit' : 'Remaining Pending',
+      value: balancePaise < 0 ? `${formatINR(Math.abs(balancePaise))} Adv` : formatINR(balancePaise),
+      bg: balancePaise > 0 ? '#FEF2F2' : '#F0FDF4',
+      fg: balancePaise > 0 ? '#B91C1C' : '#15803D',
+    },
+  ];
 
   const boxW = width - padX * 2;
-  const boxH = hasPrevBalance ? 305 : 240;
+  const rowH = 58;
+  const boxH = rows.length * rowH;
   ctx.fillStyle = '#FFFFFF';
   ctx.strokeStyle = accent;
   ctx.lineWidth = 3;
@@ -962,7 +1045,7 @@ function drawArsGardenFooter(
   ctx.strokeRect(padX, startY, boxW, boxH);
 
   // Left side: Status, Mode, G-Pay, Notes, Authorized Sign
-  const splitX = padX + Math.round(boxW * 0.54);
+  const splitX = padX + Math.round(boxW * 0.50);
   ctx.textAlign = 'left';
   ctx.fillStyle = accent;
   ctx.font = `700 23px ${FONT_STACK}`;
@@ -1009,61 +1092,6 @@ function drawArsGardenFooter(
   ctx.lineTo(splitX, startY + boxH);
   ctx.stroke();
 
-  const rows: Array<{ label: string; value: string; bg: string; fg: string }> = hasPrevBalance
-    ? [
-        {
-          label: 'Current Purchase / இன்றைய பில்',
-          value: formatINR(totalPaise),
-          bg: MAROON_LIGHT,
-          fg: accent,
-        },
-        {
-          label: prevBalancePaise < 0 ? 'Previous Advance / முன் பணம்' : 'Previous Pending / முன் பாக்கி',
-          value: prevBalancePaise < 0 ? `${formatINR(Math.abs(prevBalancePaise))} Cr` : formatINR(prevBalancePaise),
-          bg: '#FFFFFF',
-          fg: TEXT_DARK,
-        },
-        {
-          label: 'Total Payable / மொத்த தொகை',
-          value: formatINR(totalPayablePaise),
-          bg: MAROON_LIGHT,
-          fg: accent,
-        },
-        {
-          label: 'Payment Received / பெற்ற தொகை',
-          value: formatINR(receivedPaise),
-          bg: '#FFFFFF',
-          fg: '#15803D',
-        },
-        {
-          label: balancePaise < 0 ? 'Advance Credit / முன் பணம்' : 'Remaining Pending / மீதி பாக்கி',
-          value: balancePaise < 0 ? `${formatINR(Math.abs(balancePaise))} Adv` : formatINR(balancePaise),
-          bg: balancePaise > 0 ? '#FEF2F2' : '#F0FDF4',
-          fg: balancePaise > 0 ? '#B91C1C' : '#15803D',
-        },
-      ]
-    : [
-        {
-          label: 'Current Purchase / இன்றைய பில்',
-          value: formatINR(totalPaise),
-          bg: MAROON_LIGHT,
-          fg: accent,
-        },
-        {
-          label: 'Payment Received / பெற்ற தொகை',
-          value: formatINR(receivedPaise),
-          bg: '#FFFFFF',
-          fg: '#15803D',
-        },
-        {
-          label: 'Remaining Pending / மீதி பாக்கி',
-          value: formatINR(balancePaise),
-          bg: balancePaise > 0 ? '#FEF2F2' : '#F0FDF4',
-          fg: balancePaise > 0 ? '#B91C1C' : '#15803D',
-        },
-      ];
-
-  const rowH = boxH / rows.length;
   rows.forEach((r, i) => {
     const ry = startY + i * rowH;
     ctx.fillStyle = r.bg;
@@ -1078,12 +1106,12 @@ function drawArsGardenFooter(
     }
     ctx.textAlign = 'left';
     ctx.fillStyle = TEXT_DARK;
-    ctx.font = `600 22px ${FONT_STACK}`;
-    ctx.fillText(r.label, splitX + 20, ry + rowH / 2 + 7);
+    ctx.font = `600 21px ${FONT_STACK}`;
+    ctx.fillText(truncateText(ctx, r.label, padX + boxW - splitX - 230), splitX + 20, ry + rowH / 2 + 7);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = r.fg;
-    ctx.font = `800 30px ${FONT_STACK}`;
+    ctx.font = `800 28px ${FONT_STACK}`;
     ctx.fillText(r.value, padX + boxW - 20, ry + rowH / 2 + 9);
   });
 
@@ -1129,6 +1157,10 @@ async function generateTraditionalOnionBillPng(
     hasNotes: Boolean(data.notes),
     isWeightBased,
     hasBagBreakdown,
+    hasWeighingSummary:
+      data.templateVersion === 'v4-ars-garden-single-onion-en' ||
+      (data.totalWeighingChargePaise ?? 0) > 0 ||
+      (data.weighingChargePerSackPaise ?? 0) > 0,
   });
 
   const canvas = document.createElement('canvas');
@@ -1223,10 +1255,10 @@ async function generateTraditionalOnionBillPng(
     ctx.textAlign = 'center';
     ctx.fillText('#', padX + 37, tableTopY + 42);
     ctx.textAlign = 'left';
-    ctx.fillText('Onion Variety / வெங்காயம் வகை', colSno + 16, tableTopY + 42);
+    ctx.fillText('Product', colSno + 16, tableTopY + 42);
     ctx.textAlign = 'right';
-    ctx.fillText('Bags', colBags - 16, tableTopY + 42);
-    ctx.fillText('Kg', colKg - 16, tableTopY + 42);
+    ctx.fillText('Sacks', colBags - 16, tableTopY + 42);
+    ctx.fillText('Weight (kg)', colKg - 16, tableTopY + 42);
     ctx.fillText('Rate (₹/kg)', colRate - 16, tableTopY + 42);
     ctx.fillText('Amount (₹)', width - padX - 20, tableTopY + 42);
 
@@ -1317,12 +1349,12 @@ async function generateTraditionalOnionBillPng(
     ctx.textAlign = 'right';
     ctx.fillStyle = accent;
     ctx.font = `800 24px ${FONT_STACK}`;
-    ctx.fillText('TOTAL / மொத்தம்', colItem - 18, y + 38);
+    ctx.fillText('TOTAL', colItem - 18, y + 38);
     ctx.fillText(totalBags > 0 ? String(totalBags) : '-', colBags - 16, y + 38);
     ctx.fillText(`${formatQuantityFromMilli(totalWeightMilli)} kg`, colKg - 16, y + 38);
     ctx.fillText('-', colRate - 16, y + 38);
     ctx.font = `800 26px ${FONT_STACK}`;
-    ctx.fillText(formatINR(data.invoiceTotalPaise), width - padX - 20, y + 38);
+    ctx.fillText(formatINR(data.subtotalPaise), width - padX - 20, y + 38);
 
     y += totalsBarH;
 

@@ -25,10 +25,9 @@ import {
 import { formatBusinessDateTime } from '@/lib/financial/date';
 import { formatINR, parseQuantityToMilli } from '@/lib/financial/money';
 import {
-  filterAndOrderOnionProducts,
   getTodayIstDateKey,
   isSuspiciousLegacySackRate,
-  matchCanonicalOnionProduct,
+  selectCanonicalSingleOnionProduct,
 } from '@/lib/catalogue/onion-products';
 import {
   DEFAULT_ONION_LOW_STOCK_THRESHOLD_MILLI,
@@ -95,8 +94,11 @@ export function InventoryClient({
   const [fnCategory, setFnCategory] = React.useState('all');
   const [showUntracked, setShowUntracked] = React.useState(false);
 
-  // Exact 3 canonical onion varieties (never includes Garlic or function vegetables)
-  const onionProducts = React.useMemo(() => filterAndOrderOnionProducts(products), [products]);
+  // Single canonical Onion product (English-only; preserves historical rows in DB)
+  const onionProducts = React.useMemo(() => {
+    const single = selectCanonicalSingleOnionProduct(products);
+    return single ? [single] : [];
+  }, [products]);
   const onionProductIds = React.useMemo(() => new Set(onionProducts.map((p) => p.id)), [onionProducts]);
 
   // Function stock (excludes the 3 canonical onion varieties)
@@ -429,12 +431,10 @@ export function InventoryClient({
             </div>
           )}
 
-          {/* Exact 3 Prominent Onion Variety Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {/* Single Canonical Onion Card */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {onionProducts.map((p) => {
-              const canon = matchCanonicalOnionProduct(p);
-              const displayName = canon?.displayName ?? p.name;
-              const tamilName = p.tamil_name || canon?.tamilName || '';
+              const displayName = 'Onion';
               const state = getOnionStockState(p);
               const suspiciousRate = isSuspiciousLegacySackRate(
                 p.current_price_paise,
@@ -449,9 +449,7 @@ export function InventoryClient({
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <h3 className="text-lg font-bold text-[var(--text-primary)]">{displayName}</h3>
-                        {tamilName && (
-                          <p className="text-sm font-medium text-[var(--text-secondary)]">{tamilName}</p>
-                        )}
+                        <p className="text-xs text-[var(--text-secondary)]">Kilogram-based stock</p>
                       </div>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold shrink-0 ${
@@ -825,22 +823,24 @@ export function InventoryClient({
                   ? 'Actual Physical Weight (kg)'
                   : 'Total Actual Weight (kg)'
               }
-              type="number"
-              step="0.001"
-              min={formMode === 'reconciliation' || formMode === 'set_balance' ? '0' : '0.001'}
+              type="text"
+              inputMode="decimal"
               required
               placeholder="e.g. 500 or 168.5"
               value={formWeightKg}
-              onChange={(e) => setFormWeightKg(e.target.value)}
+              onChange={(e) => {
+                const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+                const parts = cleaned.split('.');
+                setFormWeightKg(parts.length <= 2 ? cleaned : `${parts[0]}.${parts.slice(1).join('')}`);
+              }}
             />
             <GlassInput
-              label="Number of Bags (Optional)"
-              type="number"
-              min="1"
-              step="1"
+              label="Number of Sacks (Optional)"
+              type="text"
+              inputMode="numeric"
               placeholder="e.g. 10"
               value={formBags}
-              onChange={(e) => setFormBags(e.target.value)}
+              onChange={(e) => setFormBags(e.target.value.replace(/[^0-9]/g, ''))}
             />
           </div>
 
@@ -885,13 +885,16 @@ export function InventoryClient({
         <form onSubmit={handleSaveThreshold} className="space-y-4">
           <GlassInput
             label="Alert Threshold (kg)"
-            type="number"
-            min="0"
-            step="0.5"
+            type="text"
+            inputMode="decimal"
             required
             placeholder="e.g. 100"
             value={thresholdValueKg}
-            onChange={(e) => setThresholdValueKg(e.target.value)}
+            onChange={(e) => {
+              const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+              const parts = cleaned.split('.');
+              setThresholdValueKg(parts.length <= 2 ? cleaned : `${parts[0]}.${parts.slice(1).join('')}`);
+            }}
           />
           <div className="flex justify-end gap-2">
             <GlassButton type="button" variant="outline" onClick={() => setThresholdProduct(null)}>

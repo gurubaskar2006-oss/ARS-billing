@@ -1152,8 +1152,7 @@ export function FunctionBillClient({
             <thead className="sticky top-0 z-10 bg-[#1B365D] text-white shadow-sm">
               <tr className="text-xs font-bold uppercase tracking-wider">
                 <th className="py-3 px-2.5 text-center w-14">#</th>
-                <th className="py-3 px-2.5 text-left">Tamil Name (தமிழ்)</th>
-                <th className="py-3 px-2.5 text-left">English Name</th>
+                <th className="py-3 px-2.5 text-left">Product Name</th>
                 <th className="py-3 px-2.5 text-center w-28">Qty</th>
                 <th className="py-3 px-2.5 text-center w-32">Rate (₹)</th>
                 <th className="py-3 px-3 text-right w-32">Amount (₹)</th>
@@ -1294,7 +1293,7 @@ export function FunctionBillClient({
             onChange={(e) => setExtraForm((f) => ({ ...f, productName: e.target.value }))}
           />
           <GlassInput
-            label="Tamil Name (தமிழ், Optional)"
+            label="Tamil Name (Legacy, Optional)"
             placeholder="e.g. டிராகன் பழம்"
             value={extraForm.tamilName}
             onChange={(e) => setExtraForm((f) => ({ ...f, tamilName: e.target.value }))}

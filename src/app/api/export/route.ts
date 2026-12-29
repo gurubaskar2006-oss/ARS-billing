@@ -106,8 +106,8 @@ export async function GET() {
     const checksumSha256 = crypto.createHash('sha256').update(serializedRecords).digest('hex');
 
     const payload = {
-      backupVersion: '2.2',
-      schemaVersion: '0008',
+      backupVersion: '2.3',
+      schemaVersion: '0009',
       exportedAt: new Date().toISOString(),
       businessId: ctx.businessId,
       counts,

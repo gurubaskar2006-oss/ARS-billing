@@ -50,10 +50,9 @@ export const FunctionSheetRow = React.memo(function FunctionSheetRow({
       <td className="py-2 px-2.5 text-center text-xs font-semibold text-[var(--text-secondary)]">
         {serialNumber}
       </td>
-      <td className="py-2 px-2.5 font-semibold text-[var(--text-primary)]">{tamilName}</td>
-      <td className="py-2 px-2.5 text-[var(--text-secondary)] font-medium">
+      <td className="py-2 px-2.5 font-semibold text-[var(--text-primary)]">
         {englishName}
-        <span className="ml-1.5 text-[11px] text-[var(--text-muted)]">({unit})</span>
+        <span className="ml-1.5 text-[11px] font-normal text-[var(--text-muted)]">({unit})</span>
       </td>
       <td className="py-1.5 px-2">
         <input

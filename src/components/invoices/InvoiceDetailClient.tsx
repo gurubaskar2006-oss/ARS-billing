@@ -87,6 +87,10 @@ export function InvoiceDetailClient({
       businessFooter,
       billNumber: invoice.invoice_number,
       billType,
+      templateVersion: invoice.template_version ?? null,
+      totalSacks: invoice.total_sacks ?? 0,
+      weighingChargePerSackPaise: invoice.weighing_charge_per_sack_paise ?? 0,
+      totalWeighingChargePaise: invoice.total_weighing_charge_paise ?? 0,
       issuedAt: invoice.issued_at,
       timezone,
       customerId: customer.id,
@@ -340,6 +344,23 @@ export function InvoiceDetailClient({
 
         {/* Financial Snapshot */}
         <div className="rounded-[var(--radius-control)] bg-[var(--bg-canvas)] border border-[var(--glass-border)] p-4 space-y-2 text-sm">
+          {(invoice.total_weighing_charge_paise ?? 0) > 0 && (
+            <>
+              <div className="flex justify-between">
+                <span className="text-[var(--text-secondary)]">Onion Purchase</span>
+                <CurrencyDisplay paise={invoice.subtotal_paise} />
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--text-secondary)]">
+                  Weighing Charges
+                  {invoice.total_sacks
+                    ? ` (${invoice.total_sacks} sacks × ₹${(invoice.weighing_charge_per_sack_paise ?? 0) / 100})`
+                    : ''}
+                </span>
+                <CurrencyDisplay paise={invoice.total_weighing_charge_paise ?? 0} />
+              </div>
+            </>
+          )}
           <div className="flex justify-between font-bold text-base">
             <span>Bill Total</span>
             <CurrencyDisplay paise={invoice.invoice_total_paise} />

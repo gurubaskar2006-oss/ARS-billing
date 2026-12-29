@@ -165,6 +165,48 @@ export function isSuspiciousLegacySackRate(
 }
 
 /**
+ * Single Canonical Onion Product selector (supersedes 3-variety billing).
+ * Prefers an exact "Onion" product row; otherwise safely falls back to the
+ * primary existing onion row (never Garlic or unrelated vegetables).
+ */
+export function selectCanonicalSingleOnionProduct<
+  T extends Pick<Product, 'id' | 'name' | 'product_code' | 'category' | 'billing_module'>,
+>(products: T[]): T | null {
+  const nonGarlic = products.filter((p) => {
+    const n = normalizeName(p.name);
+    const c = (p.product_code ?? '').trim().toUpperCase();
+    return !n.includes('garlic') && c !== 'FN-017' && c !== 'OT-GAR';
+  });
+
+  // 1. Exact "Onion" product row
+  const exactOnion = nonGarlic.find((p) => normalizeName(p.name) === 'onion');
+  if (exactOnion) return exactOnion;
+
+  // 2. Canonical Large / Big / Small / Medium Onion row fallback (never deletes historical rows)
+  const ordered = filterAndOrderOnionProducts(nonGarlic);
+  if (ordered.length > 0) {
+    const large = ordered.find((p) => matchCanonicalOnionProduct(p)?.key === 'large_onion');
+    return large ?? ordered[0];
+  }
+
+  return null;
+}
+
+/**
+ * Pure integer weighing charge calculation:
+ *   Total Weighing Charge = Total Sacks × Weighing Charge per Sack (paise)
+ * Independent of onion weight and rate per kg.
+ */
+export function computeWeighingChargePaise(
+  totalSacks: number,
+  chargePerSackPaise: number
+): number {
+  const sacks = Math.max(0, Math.trunc(totalSacks));
+  const rate = Math.max(0, Math.trunc(chargePerSackPaise));
+  return sacks * rate;
+}
+
+/**
  * Pure integer sum of individual bag weights (in milli-kg) to avoid float drift.
  */
 export function sumBagWeightsMilli(bagWeights: string[]): {

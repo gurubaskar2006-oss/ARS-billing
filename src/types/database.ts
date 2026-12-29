@@ -164,6 +164,9 @@ export interface Invoice {
   bill_type?: BillType;
   status: InvoiceStatus;
   subtotal_paise: number;
+  total_sacks?: number;
+  weighing_charge_per_sack_paise?: number;
+  total_weighing_charge_paise?: number;
   tax_paise: number;
   discount_paise: number;
   invoice_total_paise: number;

@@ -116,6 +116,8 @@ export function InvoicesClient({
           customerId: draft.customerId,
           idempotencyKey: draft.idempotencyKey,
           billType: draft.billType ?? 'onion',
+          weighingChargePerSackPaise:
+            draft.billType === 'function' ? 0 : draft.weighingChargePerSackPaise ?? 0,
           eventType: draft.eventType ?? null,
           functionName: draft.functionName ?? '',
           functionDate: draft.functionDate ?? '',

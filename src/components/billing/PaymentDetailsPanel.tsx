@@ -97,9 +97,9 @@ export function PaymentDetailsPanel({
   };
 
   const handleReceivedInput = (raw: string) => {
-    // Reject negative signs cleanly
-    if (raw.startsWith('-')) return;
-    onAmountReceivedChange(raw);
+    const cleaned = raw.replace(/[^0-9.]/g, '');
+    const parts = cleaned.split('.');
+    onAmountReceivedChange(parts.length <= 2 ? cleaned : `${parts[0]}.${parts.slice(1).join('')}`);
   };
 
   const statusStyles: Record<BillPaymentStatus, string> = {
@@ -190,10 +190,8 @@ export function PaymentDetailsPanel({
           <GlassInput
             id="payment-received-input"
             label={`${t('pay.received')} (₹)  [F6]`}
-            type="number"
+            type="text"
             inputMode="decimal"
-            min="0"
-            step="any"
             placeholder="0"
             value={amountReceivedRupees}
             onChange={(e) => handleReceivedInput(e.target.value)}

@@ -98,6 +98,7 @@ export const createInvoiceSchema = z.object({
     )
     .min(1, 'Add at least one item to the bill'),
   amountReceivedPaise: z.number().int().nonnegative().default(0),
+  weighingChargePerSackPaise: z.number().int().nonnegative('Weighing charge cannot be negative').optional().default(0),
   paymentMethod: z.enum(['cash', 'upi', 'bank_transfer', 'other']).nullable().optional(),
   discountPaise: z.number().int().nonnegative().default(0),
   notes: z.string().trim().max(500).optional().or(z.literal('')),

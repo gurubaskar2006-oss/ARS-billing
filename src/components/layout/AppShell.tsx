@@ -27,7 +27,6 @@ import {
 import { cn } from '@/lib/utils';
 import { GlassButton, GlassDialog, GlassDropdown } from '@/components/glass';
 import { ThemeSwitcher } from './ThemeSwitcher';
-import { LanguageSwitcher } from './LanguageSwitcher';
 import { ConnectionBadge } from './ConnectionBadge';
 import { SearchCommandMenu } from './SearchCommandMenu';
 import { PwaInstallButton } from '@/components/pwa/PwaInstallButton';
@@ -294,7 +293,6 @@ export function AppShell({
               <SearchCommandMenu />
               <ConnectionBadge />
               <PwaInstallButton />
-              <LanguageSwitcher />
               <ThemeSwitcher />
 
               <Link href="/home" className="hidden sm:inline-flex">
