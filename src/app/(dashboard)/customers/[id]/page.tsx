@@ -46,6 +46,7 @@ export default async function CustomerDetailPage({
 
   return (
     <CustomerProfileClient
+      businessName={ctx.business.name}
       initialCustomer={customer}
       ledger={ledger ?? []}
       invoices={invoices ?? []}

@@ -268,3 +268,87 @@ export interface InventoryMovement {
   created_by: string | null;
   created_at: string;
 }
+
+export type SupplierLedgerTransactionType =
+  | 'opening_balance'
+  | 'supply_purchase'
+  | 'payment_made'
+  | 'supply_reversal'
+  | 'payment_reversal'
+  | 'debit_adjustment'
+  | 'credit_adjustment';
+
+export interface Supplier {
+  id: string;
+  business_id: string;
+  supplier_code: string;
+  name: string;
+  business_name: string | null;
+  mobile: string;
+  whatsapp_number: string;
+  address: string | null;
+  notes: string | null;
+  current_balance_paise: number;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SupplierSupply {
+  id: string;
+  business_id: string;
+  supplier_id: string;
+  supply_number: string;
+  supply_date: string;
+  lot_number: string | null;
+  purchase_amount_paise: number;
+  amount_paid_paise: number;
+  payment_method: PaymentMethod | null;
+  sack_quantity: number | null;
+  weight_milli: number | null;
+  rate_per_kg_paise: number | null;
+  add_to_inventory: boolean;
+  product_id: string | null;
+  notes: string | null;
+  is_reversed: boolean;
+  reversal_reason: string | null;
+  reversed_at: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface SupplierPayment {
+  id: string;
+  business_id: string;
+  supplier_id: string;
+  supply_id: string | null;
+  payment_number: string;
+  payment_date: string;
+  amount_paise: number;
+  payment_method: PaymentMethod;
+  reference_number: string | null;
+  notes: string | null;
+  previous_balance_paise: number;
+  closing_balance_paise: number;
+  is_reversed: boolean;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface SupplierLedgerEntry {
+  id: string;
+  business_id: string;
+  supplier_id: string;
+  transaction_type: SupplierLedgerTransactionType;
+  supply_id: string | null;
+  payment_id: string | null;
+  debit_paise: number;
+  credit_paise: number;
+  balance_after_paise: number;
+  lot_number: string | null;
+  description: string;
+  reference_info: string | null;
+  created_by: string | null;
+  created_at: string;
+}

@@ -9,6 +9,15 @@ const phoneSchema = z
     message: 'Enter a valid Indian mobile number (10 digits starting with 6-9)',
   });
 
+const optionalPhoneSchema = z
+  .string()
+  .trim()
+  .optional()
+  .or(z.literal(''))
+  .refine((val) => !val || tryNormalizeIndianPhone(val) !== null, {
+    message: 'Enter a valid 10-digit Indian mobile number (or leave blank)',
+  });
+
 export const onboardingSchema = z.object({
   businessName: z.string().trim().min(2, 'Business name is required').max(120),
   ownerName: z.string().trim().min(2, 'Owner name is required').max(100),
@@ -187,4 +196,59 @@ export const updateProductPricesSchema = z.object({
     )
     .min(1, 'No price updates provided'),
   defaultReason: z.string().trim().max(200).optional(),
+});
+
+export const supplierSchema = z.object({
+  name: z.string().trim().min(2, 'Supplier name is required').max(120),
+  businessName: z.string().trim().max(120).optional().or(z.literal('')),
+  mobile: optionalPhoneSchema,
+  whatsappNumber: optionalPhoneSchema,
+  address: z.string().trim().max(300).optional().or(z.literal('')),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+  openingBalanceRupees: z.string().trim().optional().or(z.literal('')),
+  openingBalanceType: z.enum(['payable', 'advance']).optional().default('payable'),
+  openingBalanceDate: z.string().trim().optional().or(z.literal('')),
+});
+
+export const updateSupplierSchema = z.object({
+  name: z.string().trim().min(2, 'Supplier name is required').max(120).optional(),
+  businessName: z.string().trim().max(120).optional().or(z.literal('')),
+  mobile: optionalPhoneSchema,
+  whatsappNumber: optionalPhoneSchema,
+  address: z.string().trim().max(300).optional().or(z.literal('')),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+  isActive: z.boolean().optional(),
+});
+
+export const supplierSupplySchema = z.object({
+  supplierId: z.string().uuid('Select a supplier'),
+  idempotencyKey: z.string().min(8).max(120),
+  supplyDate: z.string().trim().min(8).max(20),
+  lotNumber: z.string().trim().max(60).optional().or(z.literal('')),
+  purchaseAmountPaise: z.number().int().nonnegative('Purchase amount cannot be negative'),
+  amountPaidPaise: z.number().int().nonnegative('Amount paid cannot be negative').default(0),
+  paymentMethod: z.enum(['cash', 'upi', 'bank_transfer', 'other']).nullable().optional(),
+  sackQuantity: z.number().int().positive().nullable().optional(),
+  weightMilli: z.number().int().positive().nullable().optional(),
+  ratePerKgPaise: z.number().int().positive().nullable().optional(),
+  addToInventory: z.boolean().optional().default(false),
+  productId: z.string().uuid().nullable().optional(),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+});
+
+export const supplierPaymentSchema = z.object({
+  supplierId: z.string().uuid('Select a supplier'),
+  idempotencyKey: z.string().min(8).max(120),
+  paymentDate: z.string().trim().min(8).max(20),
+  amountPaise: z.number().int().positive('Payment amount must be greater than ₹0'),
+  paymentMethod: z.enum(['cash', 'upi', 'bank_transfer', 'other']),
+  referenceNumber: z.string().trim().max(100).optional().or(z.literal('')),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+});
+
+export const manualCustomerEntrySchema = z.object({
+  idempotencyKey: z.string().min(8).max(120),
+  entryType: z.enum(['debit_adjustment', 'credit_note']),
+  amountPaise: z.number().int().positive('Amount must be greater than ₹0'),
+  reason: z.string().trim().min(2, 'Please provide a reason for this adjustment').max(300),
 });

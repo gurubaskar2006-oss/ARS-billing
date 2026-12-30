@@ -13,7 +13,7 @@ const TRANSLATIONS: Record<string, { en: string; ta: string }> = {
   'nav.functionOrders': { en: 'Function Orders', ta: 'விசேஷ ஆர்டர்கள் (Function)' },
   'nav.marriageFunction': { en: 'Marriage & Function Orders', ta: 'திருமணம் & விசேஷ ஆர்டர்கள்' },
   'nav.oldBills': { en: 'Old Bills', ta: 'பழைய பில்கள் (Bills)' },
-  'nav.customers': { en: 'Customers', ta: 'வாடிக்கையாளர்கள்' },
+  'nav.customers': { en: 'Customers & Suppliers', ta: 'Customers & Suppliers' },
   'nav.payments': { en: 'Payments', ta: 'பண வரவு (Payments)' },
   'nav.settings': { en: 'Settings', ta: 'அமைப்புகள் (Settings)' },
   'nav.management': { en: 'Management', ta: 'நிர்வாகம் (Management)' },

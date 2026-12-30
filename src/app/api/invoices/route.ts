@@ -126,7 +126,32 @@ export async function POST(request: Request) {
     });
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      const msg = error.message ?? '';
+      if (msg.includes('INSUFFICIENT_STOCK|')) {
+        const parts = msg.split('INSUFFICIENT_STOCK|')[1]?.split('|') ?? [];
+        const prodName = parts[0] || 'Product';
+        const avail = parts[1] || '0';
+        const req = parts[2] || '0';
+        const unit = parts[3] || '';
+        return NextResponse.json(
+          {
+            code: 'INSUFFICIENT_STOCK',
+            error: `Insufficient stock for ${prodName}. Available: ${avail} ${unit}, Required: ${req} ${unit}. Add incoming stock in Inventory or disable stock tracking for this item and retry.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (msg.includes('products_current_stock_check')) {
+        return NextResponse.json(
+          {
+            code: 'INSUFFICIENT_STOCK',
+            error:
+              'Insufficient stock for one or more tracked items on this bill. Please add incoming stock in Inventory (or disable stock tracking for untracked items) and retry. Your bill entries are preserved.',
+          },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json({ error: msg }, { status: 400 });
     }
 
     return NextResponse.json(data, { status: 201 });

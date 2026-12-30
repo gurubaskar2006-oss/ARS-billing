@@ -34,8 +34,20 @@ async function fetchAllRows<T>(
   return rows;
 }
 
+async function fetchOptionalRows<T>(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  table: string,
+  businessId: string
+): Promise<T[]> {
+  try {
+    return await fetchAllRows<T>(supabase, table, businessId);
+  } catch {
+    return [];
+  }
+}
+
 /**
- * Complete Versioned Business Backup Export (v2.1 — Paginated, No 1,000-Row Truncation)
+ * Complete Versioned Business Backup Export (v2.5 — Paginated, Includes Suppliers)
  *
  * Includes all business-owned records needed for full financial recovery.
  * NEVER includes auth secrets, service role keys, or access tokens.
@@ -61,6 +73,10 @@ export async function GET() {
       priceHistory,
       customerProductPrices,
       idempotencyKeys,
+      suppliers,
+      supplierSupplies,
+      supplierPayments,
+      supplierLedger,
     ] = await Promise.all([
       fetchAllRows(supabase, 'customers', ctx.businessId),
       fetchAllRows(supabase, 'products', ctx.businessId),
@@ -72,6 +88,10 @@ export async function GET() {
       fetchAllRows(supabase, 'product_price_history', ctx.businessId),
       fetchAllRows(supabase, 'customer_product_prices', ctx.businessId),
       fetchAllRows(supabase, 'idempotency_keys', ctx.businessId),
+      fetchOptionalRows(supabase, 'suppliers', ctx.businessId),
+      fetchOptionalRows(supabase, 'supplier_supplies', ctx.businessId),
+      fetchOptionalRows(supabase, 'supplier_payments', ctx.businessId),
+      fetchOptionalRows(supabase, 'supplier_ledger', ctx.businessId),
     ]);
 
     const records = {
@@ -87,6 +107,10 @@ export async function GET() {
       product_price_history: priceHistory,
       customer_product_prices: customerProductPrices,
       idempotency_keys: idempotencyKeys,
+      suppliers,
+      supplier_supplies: supplierSupplies,
+      supplier_payments: supplierPayments,
+      supplier_ledger: supplierLedger,
     };
 
     const counts = {
@@ -100,14 +124,18 @@ export async function GET() {
       product_price_history: priceHistory.length,
       customer_product_prices: customerProductPrices.length,
       idempotency_keys: idempotencyKeys.length,
+      suppliers: suppliers.length,
+      supplier_supplies: supplierSupplies.length,
+      supplier_payments: supplierPayments.length,
+      supplier_ledger: supplierLedger.length,
     };
 
     const serializedRecords = JSON.stringify(records);
     const checksumSha256 = crypto.createHash('sha256').update(serializedRecords).digest('hex');
 
     const payload = {
-      backupVersion: '2.4',
-      schemaVersion: '0010',
+      backupVersion: '2.5',
+      schemaVersion: '0011',
       exportedAt: new Date().toISOString(),
       businessId: ctx.businessId,
       counts,
